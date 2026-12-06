@@ -1,0 +1,96 @@
+<mxGraphModel dx="1400" dy="900" grid="1" gridSize="10" page="1" pageWidth="1600" pageHeight="900">
+  <root>
+    <mxCell id="0"/>
+    <mxCell id="1" parent="0"/>
+    <mxCell id="title" value="&lt;b&gt;Meetily today: Tauri app with all logic in Rust&lt;/b&gt;" style="text;html=1;fontSize=18;align=left;" vertex="1" parent="1">
+      <mxGeometry x="20" y="20" width="600" height="30" as="geometry"/>
+    </mxCell>
+    <mxCell id="user" value="User" style="shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;html=1;" vertex="1" parent="1">
+      <mxGeometry x="835" y="20" width="30" height="60" as="geometry"/>
+    </mxCell>
+    <mxCell id="app" value="Meetily desktop app (Tauri 2, one process + bundled binaries)" style="swimlane;startSize=30;fillColor=#f5f5f5;strokeColor=#666666;fontStyle=1;" vertex="1" parent="1">
+      <mxGeometry x="240" y="120" width="1000" height="540" as="geometry"/>
+    </mxCell>
+    <mxCell id="ui" value="&lt;b&gt;WebView UI&lt;/b&gt;&lt;br&gt;Next.js + React (frontend/src)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="app">
+      <mxGeometry x="460" y="40" width="300" height="60" as="geometry"/>
+    </mxCell>
+    <mxCell id="rust" value="Rust core (frontend/src-tauri, about 52 000 lines)" style="swimlane;startSize=30;fillColor=#ffe6cc;strokeColor=#d79b00;" vertex="1" parent="app">
+      <mxGeometry x="20" y="150" width="960" height="230" as="geometry"/>
+    </mxCell>
+    <mxCell id="audio" value="&lt;b&gt;Audio engine&lt;/b&gt;&lt;br&gt;capture, mixer, resample,&lt;br&gt;VAD, recording saver" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="rust">
+      <mxGeometry x="20" y="40" width="200" height="70" as="geometry"/>
+    </mxCell>
+    <mxCell id="stt" value="&lt;b&gt;Transcription&lt;/b&gt;&lt;br&gt;Whisper (whisper-rs)&lt;br&gt;Parakeet (ONNX, CPU)" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="rust">
+      <mxGeometry x="250" y="40" width="200" height="70" as="geometry"/>
+    </mxCell>
+    <mxCell id="cmds" value="&lt;b&gt;Tauri commands + events&lt;/b&gt;&lt;br&gt;lib.rs, api/&lt;br&gt;~140 commands, 25 events" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="rust">
+      <mxGeometry x="480" y="40" width="200" height="70" as="geometry"/>
+    </mxCell>
+    <mxCell id="summ" value="&lt;b&gt;Summary engine&lt;/b&gt;&lt;br&gt;LLM provider clients" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="rust">
+      <mxGeometry x="710" y="40" width="220" height="70" as="geometry"/>
+    </mxCell>
+    <mxCell id="models" value="&lt;b&gt;Model manager&lt;/b&gt;&lt;br&gt;download, load" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="rust">
+      <mxGeometry x="250" y="140" width="200" height="60" as="geometry"/>
+    </mxCell>
+    <mxCell id="db" value="&lt;b&gt;Database layer&lt;/b&gt;&lt;br&gt;sqlx, migrations" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="rust">
+      <mxGeometry x="480" y="140" width="200" height="60" as="geometry"/>
+    </mxCell>
+    <mxCell id="side" value="Bundled binaries (tauri.conf.json bundle.externalBin)" style="swimlane;startSize=25;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="app">
+      <mxGeometry x="20" y="410" width="960" height="100" as="geometry"/>
+    </mxCell>
+    <mxCell id="ffmpeg" value="&lt;b&gt;ffmpeg&lt;/b&gt; (command-line tool)&lt;br&gt;encode, merge, import" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="side">
+      <mxGeometry x="20" y="35" width="200" height="50" as="geometry"/>
+    </mxCell>
+    <mxCell id="llama" value="&lt;b&gt;llama-helper&lt;/b&gt;&lt;br&gt;built-in LLM, JSON over stdin/stdout" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="side">
+      <mxGeometry x="710" y="35" width="220" height="50" as="geometry"/>
+    </mxCell>
+    <mxCell id="osaudio" value="&lt;b&gt;OS audio&lt;/b&gt;&lt;br&gt;microphone + system&lt;br&gt;(CoreAudio, WASAPI, Pulse)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1">
+      <mxGeometry x="20" y="310" width="180" height="70" as="geometry"/>
+    </mxCell>
+    <mxCell id="ollama" value="&lt;b&gt;Ollama&lt;/b&gt; (local, optional)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1">
+      <mxGeometry x="1300" y="180" width="200" height="50" as="geometry"/>
+    </mxCell>
+    <mxCell id="cloud" value="&lt;b&gt;Cloud LLM APIs&lt;/b&gt;&lt;br&gt;OpenAI, Anthropic, Groq, OpenRouter" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1">
+      <mxGeometry x="1300" y="310" width="200" height="70" as="geometry"/>
+    </mxCell>
+    <mxCell id="modelfiles" value="Model files&lt;br&gt;(app data folder)" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;size=12;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1">
+      <mxGeometry x="530" y="710" width="160" height="80" as="geometry"/>
+    </mxCell>
+    <mxCell id="sqlite" value="SQLite&lt;br&gt;meeting_minutes.db" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;size=12;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1">
+      <mxGeometry x="760" y="710" width="160" height="80" as="geometry"/>
+    </mxCell>
+    <mxCell id="e1" value="uses" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;" edge="1" parent="1" source="user" target="ui">
+      <mxGeometry relative="1" as="geometry"/>
+    </mxCell>
+    <mxCell id="e2" value="invoke() / events" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;startArrow=classic;" edge="1" parent="1" source="ui" target="cmds">
+      <mxGeometry relative="1" as="geometry"/>
+    </mxCell>
+    <mxCell id="e3" value="audio chunks" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;" edge="1" parent="1" source="osaudio" target="audio">
+      <mxGeometry relative="1" as="geometry"/>
+    </mxCell>
+    <mxCell id="e4" value="VAD speech&lt;br&gt;16 kHz" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;" edge="1" parent="1" source="audio" target="stt">
+      <mxGeometry relative="1" as="geometry"/>
+    </mxCell>
+    <mxCell id="e5" value="mixed audio" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;" edge="1" parent="1" source="audio" target="ffmpeg">
+      <mxGeometry relative="1" as="geometry"/>
+    </mxCell>
+    <mxCell id="e6" value="load model" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;" edge="1" parent="1" source="stt" target="models">
+      <mxGeometry relative="1" as="geometry"/>
+    </mxCell>
+    <mxCell id="e7" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;" edge="1" parent="1" source="models" target="modelfiles">
+      <mxGeometry relative="1" as="geometry"/>
+    </mxCell>
+    <mxCell id="e8" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;" edge="1" parent="1" source="db" target="sqlite">
+      <mxGeometry relative="1" as="geometry"/>
+    </mxCell>
+    <mxCell id="e9" value="HTTPS" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;" edge="1" parent="1" source="summ" target="cloud">
+      <mxGeometry relative="1" as="geometry"/>
+    </mxCell>
+    <mxCell id="e10" value="HTTP" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;exitX=0.5;exitY=0;entryX=0;entryY=0.5;" edge="1" parent="1" source="summ" target="ollama">
+      <mxGeometry relative="1" as="geometry"/>
+    </mxCell>
+    <mxCell id="e11" value="stdin/stdout" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;" edge="1" parent="1" source="summ" target="llama">
+      <mxGeometry relative="1" as="geometry"/>
+    </mxCell>
+  </root>
+</mxGraphModel>
