@@ -1,5 +1,7 @@
 # Research: Tauri desktop app with a Python backend
 
+> **Update 2026-12-06:** the user decided against local models. Transcription and summaries use external STT and LLM services, so the parts of this report about local inference (Whisper/Parakeet in Python, `llama.cpp`, GPU and CUDA libraries, model sizes) no longer apply to the target. See [System Design section 9](../architecture/system-design.md#9-external-stt-and-llm-no-local-models).
+
 Status: research only. No application code changed.
 Date: 2026-12-06.
 
@@ -174,6 +176,8 @@ This is the lowest-risk first step and the natural phase 1 of option B.
 | 4 | Cleanup: delete dead Rust modules, update `AGENTS.md`, `docs/architecture.md`, CI release jobs for 3 platforms | 1 week |
 
 Each phase ships on its own. Stop after phase 2 if the transcription performance in Python is not good enough.
+
+The detailed steps are in the [refactor plan](../architecture/refactor-plan.md). It adds a new first phase for the fork's own updates, so its phase numbers are 1 higher than in this table.
 
 ## 7. Risks
 

@@ -32,13 +32,13 @@
     <mxCell id="api" value="&lt;b&gt;HTTP + WebSocket API&lt;/b&gt;&lt;br&gt;127.0.0.1, random port,&lt;br&gt;token, strict CORS" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="py">
       <mxGeometry x="20" y="40" width="220" height="70" as="geometry"/>
     </mxCell>
-    <mxCell id="stt" value="&lt;b&gt;Transcription service&lt;/b&gt;&lt;br&gt;whisper.cpp bindings (Metal / Vulkan)&lt;br&gt;Parakeet (ONNX)" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="py">
+    <mxCell id="stt" value="&lt;b&gt;STT client&lt;/b&gt;&lt;br&gt;streaming WebSocket client&lt;br&gt;OpenAI-compatible batch client" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="py">
       <mxGeometry x="260" y="40" width="220" height="70" as="geometry"/>
     </mxCell>
-    <mxCell id="dbm" value="&lt;b&gt;Data + model manager&lt;/b&gt;&lt;br&gt;SQLite repository, downloads" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="py">
+    <mxCell id="dbm" value="&lt;b&gt;Data + provider settings&lt;/b&gt;&lt;br&gt;SQLite repository, API keys" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="py">
       <mxGeometry x="20" y="140" width="220" height="60" as="geometry"/>
     </mxCell>
-    <mxCell id="summ" value="&lt;b&gt;Summary service&lt;/b&gt;&lt;br&gt;pydantic-ai, Ollama, llama.cpp" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="py">
+    <mxCell id="summ" value="&lt;b&gt;Summary service&lt;/b&gt;&lt;br&gt;external LLM client" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="py">
       <mxGeometry x="260" y="140" width="220" height="60" as="geometry"/>
     </mxCell>
     <mxCell id="side" value="Bundled binaries (bundle.externalBin)" style="swimlane;startSize=25;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="app">
@@ -50,19 +50,19 @@
     <mxCell id="pybin" value="&lt;b&gt;meetily-backend-&amp;lt;target-triple&amp;gt;&lt;/b&gt;&lt;br&gt;the Python sidecar binary (replaces llama-helper)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="side">
       <mxGeometry x="250" y="35" width="300" height="50" as="geometry"/>
     </mxCell>
-    <mxCell id="osaudio" value="&lt;b&gt;OS audio&lt;/b&gt;&lt;br&gt;microphone + system&lt;br&gt;(CoreAudio, WASAPI, Pulse)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1">
+    <mxCell id="osaudio" value="&lt;b&gt;OS audio&lt;/b&gt;&lt;br&gt;microphone + system&lt;br&gt;(CoreAudio, macOS only)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1">
       <mxGeometry x="20" y="310" width="180" height="70" as="geometry"/>
     </mxCell>
-    <mxCell id="ollama" value="&lt;b&gt;Ollama&lt;/b&gt; (local, optional)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1">
+    <mxCell id="ollama" value="&lt;b&gt;Ollama / vLLM&lt;/b&gt; (other host, optional)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1">
       <mxGeometry x="1300" y="510" width="200" height="50" as="geometry"/>
     </mxCell>
-    <mxCell id="cloud" value="&lt;b&gt;Cloud LLM APIs&lt;/b&gt;&lt;br&gt;OpenAI, Anthropic, Groq, OpenRouter" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1">
+    <mxCell id="cloud" value="&lt;b&gt;External LLM APIs&lt;/b&gt;&lt;br&gt;OpenAI-compatible, Anthropic,&lt;br&gt;Groq, OpenRouter" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1">
       <mxGeometry x="1300" y="405" width="200" height="70" as="geometry"/>
     </mxCell>
-    <mxCell id="modelfiles" value="Model files + optional&lt;br&gt;GPU libs (app data)" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;size=12;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1">
+    <mxCell id="modelfiles" value="OS keychain&lt;br&gt;(STT + LLM API keys)" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;size=12;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1">
       <mxGeometry x="960" y="710" width="160" height="80" as="geometry"/>
     </mxCell>
-    <mxCell id="sqlite" value="SQLite&lt;br&gt;meeting_minutes.db&lt;br&gt;(same file)" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;size=12;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1">
+    <mxCell id="sqlite" value="SQLite&lt;br&gt;meeting_minutes.sqlite&lt;br&gt;(same file)" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;size=12;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1">
       <mxGeometry x="560" y="710" width="160" height="80" as="geometry"/>
     </mxCell>
     <mxCell id="e1" value="uses" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;" edge="1" parent="1" source="user" target="ui">
@@ -119,6 +119,12 @@
     </mxCell>
     <mxCell id="e11" value="HTTP" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;exitX=1;exitY=0.75;entryX=0;entryY=0.5;" edge="1" parent="1" source="summ" target="ollama">
       <mxGeometry relative="1" as="geometry"/>
+    </mxCell>
+    <mxCell id="extstt" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;" value="&lt;b&gt;External STT&lt;/b&gt;&lt;br&gt;streaming (WebSocket)&lt;br&gt;batch (OpenAI-compatible)" vertex="1">
+      <mxGeometry height="70" width="200" x="1300" y="300" as="geometry" />
+    </mxCell>
+    <mxCell id="e12" edge="1" parent="1" source="stt" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;startArrow=classic;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" target="extstt" value="WSS / HTTPS">
+      <mxGeometry relative="1" as="geometry" />
     </mxCell>
   </root>
 </mxGraphModel>
