@@ -28,7 +28,7 @@ flowchart LR
     app["Meetily desktop app<br/>records, transcribes, summarizes meetings"]
     os["OS audio<br/>microphone + system"]
     stt["External STT service (target)<br/>streaming WebSocket + OpenAI-compatible batch API"]
-    llm["External LLM service<br/>OpenAI-compatible, Anthropic, Groq, OpenRouter, Ollama on another host"]
+    llm["Own LLM endpoint<br/>OpenAI-compatible, Claude models"]
     hub["Model download hosts<br/>(current design only)"]
 
     user -- "uses" --> app
@@ -202,7 +202,7 @@ flowchart TB
         r_prov["routes/providers.py<br/>STT + LLM settings, connection test"]
         ws["routes/transcribe_ws.py<br/>WebSocket: audio in, segments out"]
         s_stt["services/stt<br/>streaming client (WebSocket)<br/>batch client (OpenAI-compatible)"]
-        s_sum["services/summary<br/>LLM client (OpenAI-compatible, Anthropic)"]
+        s_sum["services/summary<br/>LLM client (OpenAI-compatible)"]
         s_prov["services/providers<br/>settings, API keys in OS keychain"]
         repo["db/<br/>SQLite repository, migrations"]
     end
@@ -338,7 +338,7 @@ sequenceDiagram
 sequenceDiagram
     participant UI as WebView UI
     participant P as Python sidecar
-    participant L as External LLM (OpenAI-compatible or Anthropic API)
+    participant L as Own LLM endpoint (OpenAI-compatible)
     participant DB as SQLite
 
     UI->>P: POST /summaries {meeting_id, provider}
@@ -479,16 +479,16 @@ The full interface specification (messages, fields, errors, timeouts, settings, 
 
 | Use | Protocol | Why |
 | --- | --- | --- |
-| Live transcript while recording | Streaming STT over WebSocket. Audio frames go in; partial and final text come out | Low delay for the live transcript. A batch request for each chunk adds the full request time to every segment |
-| Import, re-transcription, retry after a failure | OpenAI-compatible `POST /v1/audio/transcriptions` (multipart audio file) | One client works with OpenAI, Groq and self-hosted servers (for example faster-whisper-server) |
-| Summaries | External LLM: OpenAI-compatible chat API (OpenAI, Groq, OpenRouter, Ollama or vLLM on another host), plus the Anthropic API | The current provider list without the built-in model |
+| Live transcript while recording | STT-B Whisper turbo, `/v1/listen` WebSocket (Deepgram-style: PCM frames in; partial and final `Results` out; `Finalize`, `CloseStream`). Auth: gateway API key | Partials about every 1 s; finals at each speech end |
+| Import, re-transcription, retry after a failure | Same service, OpenAI-compatible `POST /v1/audio/transcriptions`. Same gateway and API key | Same model as the live path; timed segments |
+| Summaries | Own LLM endpoint, OpenAI-compatible `POST /v1/chat/completions` (Claude models) | The endpoint has no Anthropic `/v1/messages` |
 
-The streaming protocol is not standard across vendors. The sidecar has 1 streaming interface with 1 adapter for each vendor. The first adapter is the vendor the user picks in Phase 4 of the [refactor plan](refactor-plan.md#phase-4-transcription).
+Services fixed by the owner on 2026-12-08. The sidecar still hides each service behind 1 interface, so a service can change later without changes outside its adapter.
 
 ### 9.2 Settings
 
-- STT: streaming URL and vendor, batch base URL, model name, API key, language.
-- LLM: provider, base URL, model name, API key.
+- STT: gateway URL, API key (1 for live and batch), language, speakers on/off.
+- LLM: base URL, API key, model name.
 - API keys go to the OS keychain. The database stores only the provider name, URLs and model names.
 - Onboarding replaces the download step with these settings and a "Test connection" button for each service.
 
@@ -502,7 +502,7 @@ The streaming protocol is not standard across vendors. The sidecar has 1 streami
 
 - The app no longer works fully offline. Speech audio leaves the computer, unless both services are self-hosted in the user's network.
 - The installer and the sidecar get much smaller: no ONNX Runtime, no whisper.cpp, no llama.cpp, no CUDA question.
-- Cost and rate limits come from the STT and LLM vendors.
+- Cost: a live session keeps 1 GPU running for its whole length (L4, about $0.80 per hour); a cold start takes 1–4 minutes. LLM cost and limits come from the own endpoint.
 - Development and daily use happen on different Macs, so dev runs do not share app data with the installed app.
 
 ---

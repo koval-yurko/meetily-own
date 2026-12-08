@@ -53,10 +53,7 @@
     <mxCell id="osaudio" value="&lt;b&gt;OS audio&lt;/b&gt;&lt;br&gt;microphone + system&lt;br&gt;(CoreAudio, macOS only)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1">
       <mxGeometry x="20" y="310" width="180" height="70" as="geometry"/>
     </mxCell>
-    <mxCell id="ollama" value="&lt;b&gt;Ollama / vLLM&lt;/b&gt; (other host, optional)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1">
-      <mxGeometry x="1300" y="510" width="200" height="50" as="geometry"/>
-    </mxCell>
-    <mxCell id="cloud" value="&lt;b&gt;External LLM APIs&lt;/b&gt;&lt;br&gt;OpenAI-compatible, Anthropic,&lt;br&gt;Groq, OpenRouter" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1">
+    <mxCell id="cloud" value="&lt;b&gt;Own LLM endpoint&lt;/b&gt;&lt;br&gt;OpenAI-compatible,&lt;br&gt;Claude models" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1">
       <mxGeometry x="1300" y="405" width="200" height="70" as="geometry"/>
     </mxCell>
     <mxCell id="modelfiles" value="OS keychain&lt;br&gt;(STT + LLM API keys)" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;size=12;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1">
@@ -117,10 +114,7 @@
     <mxCell id="e10" value="HTTPS" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="1" source="summ" target="cloud">
       <mxGeometry relative="1" as="geometry"/>
     </mxCell>
-    <mxCell id="e11" value="HTTP" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;exitX=1;exitY=0.75;entryX=0;entryY=0.5;" edge="1" parent="1" source="summ" target="ollama">
-      <mxGeometry relative="1" as="geometry"/>
-    </mxCell>
-    <mxCell id="extstt" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;" value="&lt;b&gt;External STT&lt;/b&gt;&lt;br&gt;streaming (WebSocket)&lt;br&gt;batch (OpenAI-compatible)" vertex="1">
+    <mxCell id="extstt" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;" value="&lt;b&gt;STT-B Whisper turbo&lt;/b&gt;&lt;br&gt;live: /v1/listen (WebSocket)&lt;br&gt;batch: /v1/audio/transcriptions" vertex="1">
       <mxGeometry height="70" width="200" x="1300" y="300" as="geometry" />
     </mxCell>
     <mxCell id="e12" edge="1" parent="1" source="stt" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;startArrow=classic;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" target="extstt" value="WSS / HTTPS">

@@ -41,10 +41,7 @@ flowchart LR
     p0["0. pnpm 11, own updates<br/>+ auto-release"] --> p1["1. Sidecar<br/>skeleton"]
     p1 --> p2["2. Database<br/>+ API"]
     p2 --> p3["3. Summaries<br/>+ LLM"]
-    p3 --> gate{"STT vendor<br/>picked and tested?"}
-    gate -- "yes" --> p4["4. External STT"]
-    gate -- "no" --> pick["Evaluate vendors:<br/>delay, accuracy, cost"]
-    pick --> gate
+    p3 --> p4["4. External STT<br/>(STT-B: /v1/listen + batch)"]
     p4 --> p5["5. Cleanup"]
 ```
 
@@ -59,15 +56,33 @@ Do these before Phase 0. Items marked **decision** need the owner.
 | 1 | Commit and push the design documents and the `verify-meetily` skill. Merge them to `master` | Every phase card starts from `master` and reads these documents | Open |
 | 2 | ~~Decision: which platforms~~ **Decided: macOS only (Apple Silicon)** | Windows and Linux builds, workflows and platform code are removed (Phase 0.1 and Phase 5) | Done 2026-12-06 |
 | 3 | ~~Decision: upstream sync~~ **Decided: no upstream sync; full refactor** | No phase needs to keep upstream merges easy | Done 2026-12-06 |
-| 4 | Run the test baseline on the dev Mac: `cargo test` in `frontend/src-tauri` and the bun tests in `frontend/tests`. Write down failures that exist today | A phase must not be blamed for old failures | Open (toolchain is ready since 2026-12-06) |
+| 4 | Run the test baseline on the dev Mac: `cargo test` in `frontend/src-tauri` and the bun tests in `frontend/tests`. Write down failures that exist today | A phase must not be blamed for old failures | Done 2026-12-08, see [Test baseline](#test-baseline) |
 | 5 | Use GitHub-hosted runners (`macos-15`, Apple Silicon). The repository `koval-yurko/meetily-own` is **public**, so standard GitHub-hosted runners cost no minutes. Do not add a self-hosted runner on a public repository: a pull request from anyone could run code on that machine. Check that Actions are enabled and add the secrets | Phase 0 builds on every commit to `master` | Open: enable Actions, add secrets |
 | 6 | Make the updater signing key pair, and store it as GitHub secrets and in a password manager | Phase 0 step 0.2 | Open |
 | 7 | ~~Decision: Apple Developer certificate~~ **Decided: no certificate.** Use a free self-signed code-signing certificate instead of the ad-hoc signature (`signingIdentity: "-"`), see Phase 0 step 0.2.5 | With an ad-hoc signature every build has a new identity, so macOS can ask again for Microphone and Screen Recording permission after each update. A self-signed certificate keeps 1 identity | Open: make the certificate |
-| 8 | Accounts for the external services: 1 LLM provider key, and trial keys for 2–3 streaming STT vendors. Put them in a local `.env` made from [`.env.example`](../../.env.example) (`.env` is git-ignored) | Phase 3 needs the LLM. The Phase 4 gate compares STT vendors. See [Model interfaces section 9](model-interfaces.md#9-local-env-variables) | Open: get the keys |
+| 8 | Service access in a local `.env` made from [`.env.example`](../../.env.example) (`.env` is git-ignored). Services are fixed (2026-12-08): STT-B Whisper turbo and the own LLM endpoint. Have: `STT_STREAM_API_KEY` (gateway), `CLAUDE_OCP_URL`, `CLAUDE_OCP_KEY`. All 3 tested on 2026-12-08 (live, batch and LLM) | Phase 3 needs the LLM, Phase 4 the live STT. See [Model interfaces sections 9 and 10](model-interfaces.md#9-local-env-variables) | Done 2026-12-08 |
 | 9 | Pick the Python version (3.12 is installed through `uv`) and the sidecar project layout (`python-backend/`) | Phase 1 freezes it with PyInstaller. PyInstaller support for new Python versions comes later | Open |
 | 10 | Plan 1 Kanban card for each phase, each with its own branch and done-when checks from this plan | Small reviewable changes; each phase ships alone (rule 1) | Open |
 
 Ready before this card: the toolchain on the dev Mac (cargo, cmake, pnpm 9.15.9, `llama-helper` staged), the [verify-meetily](../../.claude/skills/verify-meetily/SKILL.md) skill, draw.io for the diagrams, and the [model interfaces](model-interfaces.md).
+
+### Test baseline
+
+Run on 2026-12-08 on the dev Mac: macOS 26.6.1, Apple Silicon (arm64), rustc 1.99.1, bun 1.4.4. Code: commit `8379fc3` plus the test fix below. No model was downloaded.
+
+| Suite | Command (from `frontend/`) | Result |
+| --- | --- | --- |
+| Frontend | `bun test ./tests` | 65 pass, 0 fail (15 files) |
+| Rust | `cargo test --no-fail-fast` in `src-tauri` | 301 pass, 0 fail, 3 ignored (lib); 1 pass (other targets) |
+
+The first run had 2 failures. Both were fixed on 2026-12-08:
+
+1. `audio::device_detection::tests::test_builtin_mic_detection` expected `Unknown` for "MacBook Pro Microphone". On macOS, `detect` asks Core Audio first, and it returns `Wired` when the Mac has that built-in device. The test now checks that no name pattern matches and accepts `Wired` or `Unknown`.
+2. `audio::incremental_saver::tests::test_checkpoint_creation` failed with "FFmpeg not found". FFmpeg is now installed on the dev Mac (`brew install ffmpeg`). The test needs FFmpeg on the `PATH` or next to the test binary.
+
+The 3 ignored tests need real devices or audio files: `test_core_audio_capture`, `test_import_pipeline_decode_vad` and `test_system_audio_detector`.
+
+Note: the shell of a coding agent does not read `~/.zshrc`. Put `/opt/homebrew/opt/rustup/bin` on the `PATH` before you run `cargo` there.
 
 ---
 
@@ -172,16 +187,16 @@ Done when:
 
 Steps:
 
-1. In Python, add the summary service: templates and chunking for long transcripts. Implement the `LLM` interface from [Model interfaces section 4](model-interfaces.md#4-llm) with 2 adapters: an OpenAI-compatible chat client (OpenAI, Groq, OpenRouter, Ollama or vLLM on another host, custom servers) and an Anthropic client.
+1. In Python, add the summary service: templates and chunking for long transcripts. Implement the `LLM` interface from [Model interfaces section 4](model-interfaces.md#4-llm) with 1 adapter: an OpenAI-compatible chat client for the own endpoint (`CLAUDE_OCP_URL`, Bearer key). The endpoint has no Anthropic `/v1/messages`, so no Anthropic adapter is needed.
 2. Remove the built-in model: the provider "Built-in AI (Offline, No API needed)", the summary-model download in onboarding (`builtin_ai_*` commands, `src/lib/onboarding-summary-model.ts`) and `llama-helper`.
 3. Add `POST /summaries` and progress through Server-Sent Events. Change the summary screen from polling `api_get_summary` to SSE.
 4. Store API keys in the OS keychain. The database keeps only provider names, URLs and model names. Do not write keys to logs.
-5. In Settings → Summary and in onboarding, add the LLM settings (provider, base URL, model, key) and a "Test connection" button.
+5. In Settings → Summary and in onboarding, add the LLM settings (base URL, key, model chosen from `GET /v1/models`) and a "Test connection" button. Test `stream: true` on the endpoint; if it is not supported, report progress per chunk.
 6. Delete `summary/`, `openai/`, `anthropic/`, `groq/`, `openrouter/`, `ollama/` and `llama-helper/`. Remove `llama-helper` from `bundle.externalBin` and from the sidecar setup in `docs/BUILDING.md`.
 
 Done when:
 
-- An OpenAI-compatible endpoint and the Anthropic API each make a summary for a short synthetic meeting.
+- The own endpoint (`CLAUDE_OCP_URL`) makes a summary for a short synthetic meeting with the model from `CLAUDE_OCP_MODEL`.
 - A summary failure (wrong key, no network) shows an error and leaves the transcript unchanged.
 - Onboarding no longer downloads a summary model, and the installer does not contain `llama-helper`.
 
@@ -189,17 +204,17 @@ Done when:
 
 ## Phase 4: transcription
 
-Start by picking the streaming STT vendor. Test 2 or 3 candidates with the same synthetic audio (made with `say`). Compare the time to the first final segment, the word error rate, the cost per hour and the languages. Write the result in this document. The batch API is always OpenAI-compatible.
+The STT service is fixed: STT-B Whisper turbo. Live transcript: the `/v1/listen` WebSocket (Deepgram-style messages). Import and re-transcription: `POST /v1/audio/transcriptions`. Both go through the same gateway with the same API key. A live test on 2026-12-08 gave the first partial 1.9 s after the audio start and the final 0.6 s after `Finalize` ([Model interfaces section 10](model-interfaces.md#10-test-results-2026-12-08)). A live session costs about $0.80 per GPU hour (L4).
 
 Steps:
 
-1. In Python, implement `StreamingSTT` and `BatchSTT` from [Model interfaces sections 2 and 3](model-interfaces.md#2-streaming-stt): 1 streaming adapter for the picked vendor and the OpenAI-compatible batch adapter. Add the fake STT server ([section 8](model-interfaces.md#8-test-doubles)) first, and test the adapters against it.
+1. In Python, implement `StreamingSTT` and `BatchSTT` from [Model interfaces sections 2 and 3](model-interfaces.md#2-live-stt): the `/v1/listen` adapter (send `Finalize` at each VAD speech end, `CloseStream` on stop, handle `Reconnect` after 3,540 s and the gateway close at 3,600 s) and the OpenAI-compatible batch adapter. Call `GET /health` when a recording starts, because a cold start takes 1–4 minutes. Add the fake STT server ([section 8](model-interfaces.md#8-test-doubles)) first, and test the adapters against it.
 2. Add `WS /transcribe` in the sidecar with the messages in [Model interfaces section 1](model-interfaces.md#1-audio-from-rust-to-the-sidecar-ws-transcribe), including the stream-time to recording-time mapping.
 3. In Rust, add the transcription bridge: send each VAD speech chunk to the sidecar WebSocket. Forward each segment as the same `transcript-update` Tauri event, so the recording screen does not change.
 4. On stop: drain the channel, send the last speech chunk, close the stream, wait for the last final segment, then complete. Keep the current flush behavior.
 5. If the sidecar or the STT service is not available during a recording, the recording still saves. Show "Transcription unavailable" and offer re-transcription through the batch API after stop.
 6. Use the batch client for file import and re-transcription. Python converts the file with the shared `ffmpeg` binary first.
-7. Replace the onboarding download step ("Getting things ready") with the STT settings (streaming URL and vendor, batch base URL, model, key) and "Test connection". Remove `parakeet_download_model` and the Settings → Transcription model download.
+7. Replace the onboarding download step ("Getting things ready") with the STT settings (gateway URL, API key, language) and "Test connection". Remove `parakeet_download_model` and the Settings → Transcription model download.
 8. Move the transcript write to Python.
 9. Delete `whisper_engine/`, `parakeet_engine/`, the Rust transcription providers and the model manager.
 

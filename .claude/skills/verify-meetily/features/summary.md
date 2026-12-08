@@ -19,7 +19,7 @@ On a meeting's details page, a user generates an AI summary of the transcript wi
 Preconditions:
 
 - A meeting with a transcript ([meetings.md](./meetings.md)).
-- An external LLM is configured (after Phase 3: OpenAI-compatible endpoint or Anthropic, with a test key). The built-in model is not used on this project.
+- An external LLM is configured (after Phase 3: the own OpenAI-compatible endpoint from `CLAUDE_OCP_URL` / `CLAUDE_OCP_KEY` in `.env`). The built-in model is not used on this project.
 
 - **Open the meeting.** Follow `meetings-open`. Then run `$C tree "Summary"`.
 - **Pick the provider.** Run `$C click AXButton "AI Model"` (if the text is hidden, use the title "Summary Settings"). Then run `$C wait-for "Model Settings"`, choose the configured external provider (after Phase 3 this list has no "Built-in AI"), save, and `$C shot summary-model`.

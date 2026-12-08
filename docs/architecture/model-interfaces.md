@@ -1,32 +1,36 @@
 # Model interfaces: what Meetily needs from external STT and LLM services
 
 Status: proposal. No application code changed.
-Date: 2026-12-06.
+Date: 2026-12-06, services fixed and tested 2026-12-08.
 Related: [System Design section 9](system-design.md#9-external-stt-and-llm-no-local-models), [refactor plan](refactor-plan.md).
 
-The target app runs no models. It uses 3 external interfaces:
+The target app runs no models. It uses 2 external services, both chosen by the owner:
 
-| Interface | Used for | Protocol |
+| Service | Used for | API |
 | --- | --- | --- |
-| Streaming STT | Live transcript while recording | WebSocket |
-| Batch STT | File import, re-transcription, retry after a failure | OpenAI-compatible `POST /v1/audio/transcriptions` |
-| LLM | Summaries | OpenAI-compatible `POST /v1/chat/completions`, or Anthropic `POST /v1/messages` |
+| **STT-B Whisper turbo** (`whisper-large-v3-turbo`, speakers with Pyannote) | Live transcript | WebSocket `wss://<gateway>/modal/v1/listen` (Deepgram-style messages) |
+| same service, same gateway and API key | File import, re-transcription, retry after a failure | OpenAI-compatible `POST /v1/audio/transcriptions` |
+| **Own LLM endpoint** (`CLAUDE_OCP_URL`) | Summaries | OpenAI-compatible `POST /v1/chat/completions` |
+
+STT spec: [API page](https://storage.googleapis.com/custom-models-inference-ui/api.html?api=stt-b-whisper-turbo-fastapi); OpenAPI JSON: `https://storage.googleapis.com/custom-models-inference-ui/api/stt-b-whisper-turbo-fastapi.json` (OpenAPI 3.0.3, "STT-B Whisper turbo + speakers").
+
+Test results are in [section 10](#10-test-results-2026-12-08).
 
 This document defines each interface twice:
 
-1. **Internal interface:** the Python types that the rest of the sidecar uses. Only the adapters know a vendor.
-2. **External contract:** what a service must offer so that an adapter can use it. A vendor that cannot meet the contract cannot be used.
+1. **Internal interface:** the Python types that the rest of the sidecar uses. Only the adapters know a service.
+2. **External contract:** what the service offers, and how the adapter uses it.
 
 Rules:
-- Vendor SDKs and vendor JSON are used only inside `services/stt/adapters/` and `services/llm/adapters/`.
-- An adapter converts vendor errors to the error kinds in [section 5](#5-errors).
+- Service-specific JSON is used only inside `services/stt/adapters/` and `services/llm/adapters/`.
+- An adapter converts service errors to the error kinds in [section 5](#5-errors).
 - No interface downloads or loads a model.
 
 ---
 
 ## 1. Audio from Rust to the sidecar (`WS /transcribe`)
 
-This is the internal link that feeds the streaming STT. It replaces the in-process call to `TranscriptionProvider::transcribe` (`frontend/src-tauri/src/audio/transcription/provider.rs`).
+This is the internal link that feeds the live STT. It replaces the in-process call to `TranscriptionProvider::transcribe` (`frontend/src-tauri/src/audio/transcription/provider.rs`).
 
 Connection: `ws://127.0.0.1:<port>/transcribe` with the header `Authorization: Bearer <token>`. There is 1 connection for each recording.
 
@@ -35,22 +39,22 @@ Messages from Rust to the sidecar:
 | Message | Form | Fields |
 | --- | --- | --- |
 | `start` | JSON text frame | `meeting_id`, `language` (or `null` for auto), `sample_rate` = 16000, `channels` = 1, `format` = `"f32le"` |
-| speech chunk | 2 frames: JSON `{"type":"chunk","seq":n,"audio_start_time":s,"audio_end_time":e}`, then 1 binary frame | Binary: little-endian f32 samples, 16 kHz mono. `audio_start_time`/`audio_end_time` are seconds from the recording start, from the VAD |
+| speech chunk | 2 frames: JSON `{"type":"chunk","seq":n,"audio_start_time":s,"audio_end_time":e,"speech_end":b}`, then 1 binary frame | Binary: little-endian f32 samples, 16 kHz mono. `audio_start_time`/`audio_end_time` are seconds from the recording start, from the VAD. `speech_end` is `true` on the last chunk of a VAD speech segment |
 | `end` | JSON text frame | No fields. Rust sends it after it drains the VAD channel on stop |
 
 Messages from the sidecar to Rust:
 
 | Message | Fields | Rust action |
 | --- | --- | --- |
-| `segment` | `text`, `is_partial`, `confidence` (0–1, or `null`), `audio_start_time`, `audio_end_time`, `sequence_id` | Emits the Tauri event `transcript-update` with the same 10 fields as today (`TranscriptUpdate` in `audio/transcription/worker.rs`): `text`, `timestamp`, `source`, `sequence_id`, `chunk_start_time`, `is_partial`, `confidence`, `audio_start_time`, `audio_end_time`, `duration` |
+| `segment` | `text`, `is_partial`, `confidence` (0–1, or `null`), `audio_start_time`, `audio_end_time`, `sequence_id` | Emits the Tauri event `transcript-update` with the same 10 fields as today (`TranscriptUpdate` in `audio/transcription/worker.rs`): `text`, `timestamp`, `source`, `sequence_id`, `chunk_start_time`, `is_partial`, `confidence`, `audio_start_time`, `audio_end_time`, `duration`. A final segment replaces the partial with the same `sequence_id` |
 | `error` | `kind` (section 5), `message` (no meeting content) | Shows "Transcription unavailable". The recording continues |
 | `closed` | `segments` (count) | Sent after the last final segment that follows `end`. Rust completes the stop |
 
-**Time mapping:** the sidecar sends only speech chunks to the STT service. So the stream time of the service is not the recording time. The sidecar keeps 1 row for each chunk: `(stream_offset, audio_start_time)`. It converts each segment time with this table before it sends the segment to Rust. A segment that spans 2 chunks gets the start of the first chunk and the end of the last.
+**Time mapping:** the sidecar sends only VAD speech to the STT service, so the connection time of the service ("seconds from the start of the connection") is not the recording time. The sidecar keeps 1 row for each chunk: `(connection_offset, audio_start_time)`. It converts each result time with this table before it sends the segment to Rust. A result that spans 2 chunks gets the start of the first chunk and the end of the last. After a reconnect (section 2.2), the table restarts at offset 0.
 
 ---
 
-## 2. Streaming STT
+## 2. Live STT
 
 ### 2.1 Internal interface
 
@@ -59,46 +63,65 @@ class StreamingSTT(Protocol):
     async def open(self, cfg: SttStreamConfig) -> "SttStream": ...
 
 class SttStream(Protocol):
-    async def send_audio(self, pcm: bytes, stream_offset_s: float) -> None: ...   # 16 kHz mono, adapter's wire format
-    def results(self) -> AsyncIterator["SttResult"]: ...                          # partial and final results, in order
-    async def finish(self) -> None: ...   # flush: the service returns all final text, then the iterator ends
+    async def send_audio(self, pcm16: bytes) -> None: ...   # 16-bit LE PCM, 16 kHz mono
+    async def finalize(self) -> None: ...                   # make the open audio final (at a VAD speech end)
+    def results(self) -> AsyncIterator["SttResult"]: ...    # partial and final results, in order
+    async def finish(self) -> None: ...   # flush: all final text, then the iterator ends
     async def abort(self) -> None: ...
 
 @dataclass
 class SttResult:
     text: str
     is_final: bool
-    start_s: float             # stream time; the session maps it to recording time (section 1)
+    start_s: float             # connection time; the session maps it to recording time (section 1)
     end_s: float
     confidence: float | None
     language: str | None
 
 @dataclass
 class SttStreamConfig:
-    url: str
-    api_key: str
-    model: str | None
-    language: str | None       # None = auto-detect, if the vendor supports it
-    sample_rate: int = 16000
+    base_url: str              # STT_BASE_URL (the gateway); the adapter uses wss://<host>/modal/v1/listen
+    api_key: str               # STT_STREAM_API_KEY, same key as batch
+    language: str | None       # None -> "multi" (auto-detect)
 ```
 
-### 2.2 External contract
+### 2.2 External contract: `GET /v1/listen` (WebSocket)
 
-A streaming STT service must provide all of these:
+```
+wss://stt-b-whisper-turbo-fastapi-727725416031.europe-west1.gateway.dev/modal/v1/listen
+    ?language=en|uk|…|multi        # default multi = auto-detect
+    &interim_results=true          # false = only finals
+    &encoding=linear16             # only value
+    &sample_rate=16000             # only value
+    &channels=1                    # only value
+Authorization: Bearer <STT_STREAM_API_KEY>   # or x-api-key: <key>, or Authorization: Token <key> (Deepgram form)
+```
 
-| Need | Why |
+- Server: the same gateway and the same API key as the batch API. The gateway closes every connection at 3,600 s (code 1006), so the adapter treats every close as a drop and connects again.
+
+Client to server:
+
+| Frame | Meaning |
 | --- | --- |
-| WebSocket (`wss://`) with authentication by header or query token | Live audio in, text out on 1 connection |
-| Input: 16 kHz mono PCM, 16-bit or 32-bit float. The adapter converts f32 to 16-bit if needed | The VAD output is 16 kHz mono f32 (`audio/vad.rs`) |
-| Partial results, and final results that replace them | Live view (`is_partial`) and the saved transcript |
-| Start and end times for each final result | Playback sync uses `audio_start_time` / `audio_end_time` |
-| An explicit end-of-stream message that flushes the last final results | The stop flow must not lose the last sentence |
-| Language selection, ideally with auto-detect | The app has a language setting |
-| Time to first final result about 1 s or less for a 3 s phrase | The live transcript must stay usable |
+| Binary | 16-bit little-endian PCM, 16 kHz, mono, any frame size (for example 100 ms = 3,200 bytes). The adapter converts the f32 chunks from Rust |
+| `{"type":"Finalize"}` | Make the open audio final now. The adapter sends it when a chunk has `speech_end = true` |
+| `{"type":"CloseStream"}` | Make all audio final, send `Metadata`, close with code 1000. Sent on `end` |
+| `{"type":"KeepAlive"}` | No effect. The adapter sends it every 5 s while no speech arrives, so the connection stays open |
 
-Good to have: a confidence value for each result, diarization (speaker labels), keep-alive or a time limit of 1 hour or more for each connection.
+Server to client (JSON text frames):
 
-The adapter handles reconnects. If the connection drops, the adapter opens a new one and continues with the next chunk, and it reports a `transient` error once. Chunks sent while the connection was down are kept in a queue of up to 60 s. Chunks beyond that are dropped and marked as a gap, so that re-transcription can fill them later.
+| Message | Fields | Adapter action |
+| --- | --- | --- |
+| `{"type":"Status","state":"ready"}` | — | Models are loaded. Send audio only after it; queue chunks before it |
+| `Results` | `is_final`, `speech_final`, `from_finalize`, `start`, `duration`, `channel.alternatives[0]` with `transcript`, `confidence`, `language`, `words[]` (`word`, `punctuated_word`, `start`, `end`) | A partial about every 1 s (`is_final: false`), then the final that replaces it. A final comes after `Finalize`, after a pause, or after 12 s of speech. Times are seconds from the connection start. `end_s = start + duration` |
+| `Metadata` | `request_id`, `created`, `duration`, `channels` | After `CloseStream`, just before the close |
+| `{"type":"Reconnect"}` | — | After 3,540 s, with the finals sent first. Open a new connection and continue; reset the time table |
+
+Close codes: `1000` after `CloseStream`; `4400` bad query parameter (`bad_request`); `1013` models still loading (`warming`, retry after a few seconds); `1011` a decode failed (`transient`).
+
+Cost and load: the first connection after an idle time starts a GPU container (1 to 4 minutes); the upgrade waits during the start, and after 280 s without an answer it gets HTTP `429` (retry in 30 s). The adapter calls `GET /health` (gateway, section 3.2) when a recording starts, to wake it. A live session uses the GPU for its whole length (L4, about $0.80 per hour). While a live session decodes, file jobs on the same service wait (live first).
+
+The adapter handles drops: on a close other than 1000, it opens a new connection and continues with the next chunk, and it reports a `transient` error once. Chunks sent while the connection was down are kept in a queue of up to 60 s. Older chunks are dropped and marked as a gap, so that re-transcription can fill them later from the saved recording.
 
 ---
 
@@ -115,26 +138,48 @@ class SttSegment:
     text: str
     start_s: float             # seconds from the file start
     end_s: float
-    confidence: float | None
+    confidence: float | None   # the batch API gives none (avg_logprob is 0.0)
+    speaker: str | None        # only with diarize=true
+
+@dataclass
+class SttBatchConfig:
+    base_url: str              # STT_BASE_URL (gateway)
+    api_key: str               # STT_STREAM_API_KEY
+    language: str | None       # None = auto-detect
+    diarize: bool = False      # STT_DIARIZE
 ```
 
-### 3.2 External contract (OpenAI-compatible)
+### 3.2 External contract (OpenAI-compatible, through the gateway)
 
 ```
-POST {base_url}/v1/audio/transcriptions
-Authorization: Bearer <api_key>
+POST {STT_BASE_URL}/v1/audio/transcriptions
+Authorization: Bearer <STT_STREAM_API_KEY>      # or: x-api-key: <key>
 Content-Type: multipart/form-data
 
-file=<audio>                     # the sidecar sends 16 kHz mono FLAC or WAV, made with the shared ffmpeg
-model=<model>
-language=<code>                  # omitted for auto-detect
-response_format=verbose_json
-timestamp_granularities[]=segment
+file=<audio>                      # required; any format ffmpeg reads; the sidecar sends 16 kHz mono WAV or FLAC
+model=whisper-1                   # any value, not checked (1 model per service)
+language=<ISO 639-1>              # optional; leave out to detect; an unknown code gives 400
+response_format=verbose_json      # default json returns only text
+timestamp_granularities[]=segment # "word" also adds words[]
+diarize=false                     # extension; true adds `speaker` to each segment and costs GPU time
 ```
 
-The response must hold `segments[]` with `start`, `end` and `text`. A service that returns only `text` without segments cannot be used, because the meeting view needs segment times.
+Response (`verbose_json`): `task`, `language`, `duration` (s), `text`, `segments[]` with `id`, `start`, `end`, `text` (the other OpenAI fields are zeros). With `timestamp_granularities[]=word`: `words[]` with `word`, `start`, `end`.
 
-Large files: many services limit the upload size (OpenAI: 25 MB). The sidecar splits the audio with `ffmpeg` into parts of 10 minutes or less, at silence when possible. It sends the parts in order and adds each part's start time to its segment times.
+Segments: a new segment starts at a pause of 0.8 s or more, at a sentence end after 2 s, at a speaker change (with `diarize=true`), or before it grows past 30 s.
+
+| Item | Value |
+| --- | --- |
+| File size | At most 25 MB (10 min of 16 kHz 16-bit mono WAV is 19.2 MB) |
+| Audio length | At most 30 minutes per request |
+| Concurrency | 1 request at a time per container; waits while a live session decodes |
+| Warm speed | About 20–40 s for 10 minutes of audio |
+| Cold start | 2–4 minutes. Call `GET {STT_BASE_URL}/health` first (`200 {"status":"ok"}` warm; `503` loading, retry after 30 s). Containers scale to 0 after about 5 minutes idle |
+| Errors | `400` bad audio, language or size (`{"error":{"message","type","code","param"}}`); `401` bad key; `429` the GPU platform starts (retry after 30 s); `503` models still load (retry after 30 s) |
+
+Large files (import, re-transcription): the sidecar splits the audio with the shared `ffmpeg` into parts of 10 minutes or less, at silence when possible. It sends the parts in order and adds each part's start time to its segment times.
+
+Not used by the app: `/v1beta/interactions`, `/predict`, file storage, speaker library and scoring endpoints (`/v1beta/files`, `/v1beta/speakers`, `/v1beta/scores`). Named speakers from the library are a possible later feature.
 
 ---
 
@@ -153,41 +198,55 @@ class LlmRequest:
     messages: list[dict]        # [{"role": "user" | "assistant", "content": str}]
     max_tokens: int
     temperature: float = 0.2
-    response_format: Literal["text", "json"] = "text"
 
 @dataclass
 class LlmResult:
     text: str
-    input_tokens: int | None
+    input_tokens: int | None    # the own endpoint reports 0; treat 0 as unknown
     output_tokens: int | None
     finish_reason: Literal["stop", "length", "other"]
 ```
 
-### 4.2 External contracts
+### 4.2 External contract
 
-| Provider type | Request | Notes |
-| --- | --- | --- |
-| OpenAI-compatible (OpenAI, Groq, OpenRouter, Ollama or vLLM on another host, custom) | `POST {base_url}/v1/chat/completions` with `model`, `messages` (system message first), `max_tokens`, `temperature`, `stream` | The current Rust code already builds this body (`build_openai_compat_chat_body` in `summary/llm_client.rs`). Port its options |
-| Anthropic | `POST https://api.anthropic.com/v1/messages` with headers `x-api-key` and `anthropic-version`; `system` is a top-level field | Map `stop_reason` `max_tokens` to `length` |
+```
+POST {CLAUDE_OCP_URL}/chat/completions          # CLAUDE_OCP_URL already ends with /v1
+Authorization: Bearer <CLAUDE_OCP_KEY>
+Content-Type: application/json
 
-Context size: the summary service splits long transcripts into chunks. Today the chunk size comes from the model's context size minus 300 tokens (`summary/service.rs`). The target keeps this rule, with the context size from the provider settings (default 8 000 tokens when unknown). `finish_reason = "length"` on a chunk makes the job retry it once with a smaller chunk.
+{"model": "<CLAUDE_OCP_MODEL>", "max_tokens": n, "temperature": t, "stream": false,
+ "messages": [{"role": "system", "content": "..."}, {"role": "user", "content": "..."}]}
+```
+
+Response: OpenAI chat completion (`choices[0].message.content`, `choices[0].finish_reason`, `usage`).
+
+Facts checked on 2026-12-08:
+- Only the OpenAI-compatible API exists. `POST /v1/messages` (Anthropic shape) returns `404`; `x-api-key` authentication returns `403`. Use `Authorization: Bearer`.
+- `GET /v1/models` lists the Claude models, for example `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`, `claude-fable-5-2`.
+- `usage` reports `0` for all token counts.
+- `stream: true` is not tested yet; test it in Phase 3 before the summary screen depends on it. Without it, the summary job reports progress per chunk.
+
+The current Rust code already builds this body (`build_openai_compat_chat_body` in `summary/llm_client.rs`); port its options.
+
+Context size: the summary service splits long transcripts into chunks. Today the chunk size comes from the model's context size minus 300 tokens (`summary/service.rs`). The target keeps this rule, with the context size from `CLAUDE_OCP_CONTEXT_TOKENS` or the settings (default 100 000 tokens for the Claude models). `finish_reason = "length"` on a chunk makes the job retry it once with a smaller chunk.
 
 ---
 
 ## 5. Errors
 
-Every adapter returns these error kinds and never raw vendor errors:
+Every adapter returns these error kinds and never raw service errors:
 
 | Kind | Examples | App behavior |
 | --- | --- | --- |
-| `auth` | 401, 403, wrong key | Stop. Show "Check the API key in Settings". No retry |
-| `rate_limit` | 429 | Retry with backoff (1 s, 2 s, 4 s; max 3), then fail the job |
-| `transient` | 5xx, connection reset, DNS failure | Same retry as `rate_limit`. Streaming: reconnect (section 2.2) |
+| `auth` | 401, 403, wrong key or Modal token | Stop. Show "Check the API key in Settings". No retry |
+| `warming` | STT `429`/`503` (batch), close `1013` (live) while the GPU container starts | Show "Transcription service is starting". Retry every 30 s (live: every 5 s), up to 5 minutes. Chunks wait in the queue |
+| `rate_limit` | LLM `429` | Retry with backoff (1 s, 2 s, 4 s; max 3), then fail the job |
+| `transient` | 5xx, close `1011`, connection reset, DNS failure | Same retry as `rate_limit`. Live: reconnect (section 2.2) |
 | `timeout` | No reply within the limit (section 6) | Like `transient` |
-| `bad_request` | 400, unsupported language or format | Stop. Show the reason. No retry |
+| `bad_request` | 400, close `4400`: audio does not decode, unknown language, file too large | Stop. Show the reason. No retry |
 | `quota` | Account out of credit | Stop. Show "Provider quota exceeded" |
 
-Logs record the kind, the provider name, the HTTP status and the time. They never record audio, transcript text, prompts or keys.
+Logs record the kind, the service name, the HTTP status or close code and the time. They never record audio, transcript text, prompts or keys.
 
 ---
 
@@ -195,34 +254,35 @@ Logs record the kind, the provider name, the HTTP status and the time. They neve
 
 | Call | Timeout |
 | --- | --- |
-| Streaming STT connect | 10 s |
-| Streaming STT: no result while speech is sent | 15 s, then `timeout` |
-| Streaming STT `finish` (flush on stop) | 10 s, then close and offer re-transcription |
-| Batch STT, each part | 120 s |
+| STT `GET /health` (wake) | 300 s (the gateway deadline) |
+| Live: WebSocket upgrade (may include a cold start) | 300 s |
+| Live: no `Results` while speech is sent | 15 s, then `timeout` |
+| Live: `CloseStream` to close on stop | 10 s, then close and offer re-transcription |
+| Batch, each part (up to 10 minutes) | 180 s |
 | LLM request | 120 s (non-streaming), 30 s without a delta (streaming) |
-| "Test connection" in Settings | 10 s |
+| "Test connection" in Settings | 10 s, or 300 s for STT when the service is cold |
 
 ---
 
 ## 7. Settings
 
-Stored by `services/providers`. URLs and names go in the `settings` table. Keys go in the OS keychain (service name `com.meetily.ai`).
+Stored by `services/providers`. URLs and names go in the `settings` table. Keys go in the macOS keychain (service name `com.meetily.ai`).
 
-| Setting | STT streaming | STT batch | LLM |
+| Setting | Live STT | Batch STT | LLM |
 | --- | --- | --- | --- |
-| Provider / adapter | Yes (vendor) | Fixed: OpenAI-compatible | `openai-compatible` or `anthropic` |
-| Base URL | Yes | Yes | Yes (Anthropic: fixed default) |
-| Model | Optional | Yes | Yes |
-| API key | Keychain | Keychain (may share the streaming key) | Keychain |
-| Language | Yes (`auto` allowed) | Same as streaming | Summary language (existing setting) |
-| Context size | — | — | Optional, default 8 000 tokens |
+| URL | `STT_BASE_URL` (gateway; `wss://` + `/v1/listen`) | `STT_BASE_URL` (gateway) | `CLAUDE_OCP_URL` |
+| Credentials | API key (keychain), shared with batch | API key (keychain) | API key (keychain) |
+| Model | — (1 model per service) | — | Yes (from `GET /v1/models`) |
+| Language | `auto` (→ `multi`) or a Whisper code | Same | Summary language (existing setting) |
+| Speakers | — | `diarize` on/off (off by default: it costs GPU time) | — |
+| Context size | — | — | Optional |
 
 "Test connection" calls:
-- Streaming: open a session, send 1 s of silence, then `finish`.
-- Batch: send a 1 s silent WAV.
-- LLM: send a 1-token prompt.
+- Live STT: open `/v1/listen`, wait for `Status ready`, send 1 s of silence, then `CloseStream` and expect `Metadata`.
+- Batch STT: `GET /health`, then a 1 s silent WAV.
+- LLM: `GET /v1/models`, then a 1-token prompt.
 
-Each test reports `ok` or an error kind from section 5.
+Each test reports `ok`, `warming` or an error kind from section 5.
 
 ---
 
@@ -230,9 +290,9 @@ Each test reports `ok` or an error kind from section 5.
 
 There are no local models, so tests and the [verify-meetily skill](../../.claude/skills/verify-meetily/SKILL.md) need stand-ins for the services:
 
-- `python-backend/tests/fakes/fake_stt_server.py`: a small WebSocket and HTTP server that speaks the contracts in sections 2.2 and 3.2. It returns fixed text for known synthetic audio (made with `say`).
-- `python-backend/tests/fakes/fake_llm_server.py`: an OpenAI-compatible `/v1/chat/completions` that returns a fixed summary.
-- Contract tests run each adapter against the fakes. An optional test suite runs against the real vendors when `MEETILY_RUN_VENDOR_TESTS=1` and the keys from [section 9](#9-local-env-variables) are set. CI does not run that suite by default.
+- `python-backend/tests/fakes/fake_stt_server.py`: a small server with `GET /health`, `POST /v1/audio/transcriptions` (section 3.2) and the `/v1/listen` WebSocket (section 2.2: `Status`, partial and final `Results`, `Finalize`, `CloseStream`, `Metadata`, `Reconnect`, close codes). It can simulate a cold start and a dropped connection. It returns fixed text for known synthetic audio (made with `say`).
+- `python-backend/tests/fakes/fake_llm_server.py`: an OpenAI-compatible `/v1/models` and `/v1/chat/completions` that returns a fixed summary.
+- Contract tests run each adapter against the fakes. An optional suite runs against the real services when `RUN_SERVICE_TESTS=1` and the variables from [section 9](#9-local-env-variables) are set. CI does not run that suite.
 
 These fakes sit exactly at the production boundary, the external service. Everything inside the app runs for real.
 
@@ -247,21 +307,32 @@ Rules:
 - When a variable is set, it overrides the matching setting from [section 7](#7-settings). An empty variable counts as not set.
 - The sidecar logs which source it uses (`env` or `settings`) for each service, never the value.
 
-| Variable | Service | Matches setting |
+| Variable | Used by | Value |
 | --- | --- | --- |
-| `MEETILY_STT_STREAM_VENDOR` | Streaming STT | Provider / adapter |
-| `MEETILY_STT_STREAM_URL` | Streaming STT | Base URL |
-| `MEETILY_STT_STREAM_API_KEY` | Streaming STT | API key |
-| `MEETILY_STT_STREAM_MODEL` | Streaming STT | Model (optional) |
-| `MEETILY_STT_BATCH_BASE_URL` | Batch STT | Base URL |
-| `MEETILY_STT_BATCH_API_KEY` | Batch STT | API key |
-| `MEETILY_STT_BATCH_MODEL` | Batch STT | Model |
-| `MEETILY_STT_LANGUAGE` | Both STT | Language (`auto` or an ISO code) |
-| `MEETILY_LLM_PROVIDER` | LLM | `openai-compatible` or `anthropic` |
-| `MEETILY_LLM_BASE_URL` | LLM | Base URL (OpenAI-compatible only) |
-| `MEETILY_LLM_API_KEY` | LLM | API key |
-| `MEETILY_LLM_MODEL` | LLM | Model |
-| `MEETILY_LLM_CONTEXT_TOKENS` | LLM | Context size (optional) |
-| `MEETILY_STT_EVAL_<VENDOR>_API_KEY` | Phase 4 vendor comparison | Trial key for each candidate vendor |
-| `MEETILY_RUN_VENDOR_TESTS` | Test suite | `1` runs the contract tests against the real services |
+| `STT_STREAM_API_KEY` | Live STT, batch STT, `/health` | Gateway API key, sent as `Authorization: Bearer` |
+| `STT_BASE_URL` | Live STT, batch STT, `/health` | `https://stt-b-whisper-turbo-fastapi-727725416031.europe-west1.gateway.dev/modal`. Live uses the same host with `wss://` and `/v1/listen` |
+| `STT_LANGUAGE` | Both STT | Empty for auto-detect (`multi` live), or a code such as `en`, `uk` |
+| `STT_DIARIZE` | Batch STT | `false` (default) or `true` |
+| `CLAUDE_OCP_URL` | LLM | Base URL of the own endpoint, ending with `/v1` |
+| `CLAUDE_OCP_KEY` | LLM | API key, sent as `Authorization: Bearer` |
+| `CLAUDE_OCP_MODEL` | LLM | A model id from `GET /v1/models`, for example `claude-sonnet-5-5` |
+| `CLAUDE_OCP_CONTEXT_TOKENS` | LLM | Optional context size for chunking |
+| `RUN_SERVICE_TESTS` | Test suite | `1` runs the contract tests against the real services |
 
+---
+
+## 10. Test results (2026-12-08)
+
+Run from the dev Mac with the owner's `.env`. The keys were not printed.
+
+| Check | Result |
+| --- | --- |
+| STT `GET /health` (gateway) with `Authorization: Bearer $STT_STREAM_API_KEY` | `200 {"status":"ok"}` |
+| STT `GET /health` without a key | `401`, `invalid_api_key` |
+| STT `POST /v1/audio/transcriptions`, 4.9 s synthetic English speech (`say`), 16 kHz mono WAV, `verbose_json`, `language=en` | `200` in 2.6 s (warm). Text exactly as spoken; 2 segments `0.0–2.8 s` and `3.14–4.58 s`; `language` `en`; `duration` 4.917 |
+| STT `/v1/listen` WebSocket on the gateway, `Authorization: Bearer $STT_STREAM_API_KEY`, `language=en`, the same 4.9 s speech sent in real time as 100 ms PCM16 frames | Connected in 0.7 s (warm), `Status ready` at once. Partials at 1.9, 3.2 and 4.4 s after the audio start; the final ("…ship on Friday.", `confidence` 1.0, `language` `en`, `start` 0.0, `duration` 4.917) 0.6 s after `Finalize`. `Metadata` after `CloseStream`, close code `1000` |
+| Batch and `/health` on the new gateway host | `200` (batch 1.7 s for the 4.9 s file) |
+| The old gateway host `…9ab8x8pr.ew.gateway.dev` | Batch and `/health` worked; `/v1/listen` gives `404`. Use only the new host from the spec |
+| LLM `GET {CLAUDE_OCP_URL}/models` with Bearer | `200`, Claude model list |
+| LLM `POST {CLAUDE_OCP_URL}/chat/completions`, `claude-haiku-5-5` | `200`, answer text, `finish_reason` `stop`, `usage` all 0 |
+| LLM `POST {CLAUDE_OCP_URL}/messages` (Anthropic shape) | `404` (not offered) |
