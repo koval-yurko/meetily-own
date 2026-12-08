@@ -12,7 +12,7 @@ Feature recipes are in [features/README.md](features/README.md). Read the index,
 ## Machine prerequisites (macOS, checked 2026-12-06 on arm64)
 
 - `cargo`/`rustc` from the Homebrew `rustup` keg. The script puts `/opt/homebrew/opt/rustup/bin` on PATH itself.
-- `cmake` (whisper.cpp build), Xcode command line tools, Node, `npx`. The script runs pnpm as `npx pnpm@9.15.9` through a shim in `/tmp/meetily-verify/bin`. Do not use a global pnpm 11 on this repo, because it ignores `pnpm.overrides`.
+- `cmake` (whisper.cpp build), Xcode command line tools, Node, `npx`. The script runs pnpm as `npx pnpm@11.22.0` (the `packageManager` pin in `frontend/package.json`) through a shim in `/tmp/meetily-verify/bin`. The dependency overrides are in `frontend/pnpm-workspace.yaml`.
 - `llama-helper` must be staged once: `cargo build -p llama-helper && cp target/debug/llama-helper frontend/src-tauri/binaries/llama-helper-$(rustc -vV | sed -n 's/^host: //p')`. `launch` refuses to start without it.
 - Accessibility permission for the process that runs the agent (System Settings → Privacy & Security → Accessibility). Test: `osascript -e 'tell application "System Events" to count processes'` must not say "not allowed assistive access".
 - Screen Recording permission for `screencapture` (used by `shot`).

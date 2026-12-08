@@ -64,7 +64,7 @@ Do these before Phase 0. Items marked **decision** need the owner.
 | 9 | Pick the Python version (3.12 is installed through `uv`) and the sidecar project layout (`python-backend/`) | Phase 1 freezes it with PyInstaller. PyInstaller support for new Python versions comes later | Open |
 | 10 | Plan 1 Kanban card for each phase, each with its own branch and done-when checks from this plan | Small reviewable changes; each phase ships alone (rule 1) | Open |
 
-Ready before this card: the toolchain on the dev Mac (cargo, cmake, pnpm 9.15.9, `llama-helper` staged), the [verify-meetily](../../.claude/skills/verify-meetily/SKILL.md) skill, draw.io for the diagrams, and the [model interfaces](model-interfaces.md).
+Ready before this card: the toolchain on the dev Mac (cargo, cmake, pnpm, `llama-helper` staged), the [verify-meetily](../../.claude/skills/verify-meetily/SKILL.md) skill, draw.io for the diagrams, and the [model interfaces](model-interfaces.md).
 
 ### Test baseline
 
@@ -110,7 +110,9 @@ Done when:
 - `pnpm install --frozen-lockfile` with pnpm 11.22.0 passes, and `pnpm-lock.yaml` does not change.
 - `pnpm run tauri:dev` starts the app, and the bun tests in `frontend/tests/` pass.
 - The CI build passes on macOS.
-- `git grep 9.15.9` finds nothing.
+- `git grep 9.15.9` finds nothing outside this plan.
+
+Status 2026-12-09: steps 1-6 done on the dev Mac. `pnpm install --frozen-lockfile` with pnpm 11.22.0 passes, and `pnpm-lock.yaml` does not change. No dependency has an install script, so `pnpm-workspace.yaml` allows none. The bun tests pass (65), and `tauri dev` starts the app. `build-test.yml` also lost its Linux and Windows entries. Open: the CI build on macOS. The workflow READMEs in `.github/workflows/` now describe macOS only.
 
 ### 0.2 Own update channel and auto-release
 

@@ -14,7 +14,7 @@ DATA_DIR="$HOME/Library/Application Support/com.meetily.ai"
 DB="$DATA_DIR/meeting_minutes.sqlite"   # database/manager.rs; meeting_minutes.db is only the legacy import name
 PROC="meetily"                     # cargo package name = process name in System Events
 DEV_PORT=3118                      # Next.js dev server (tauri.conf.json devUrl)
-PNPM_VERSION="9.15.9"              # AGENTS.md pin
+PNPM_VERSION="11.22.0"              # AGENTS.md pin
 
 mkdir -p "$STATE" "$EVIDENCE"
 
@@ -23,10 +23,9 @@ die() { echo "control-meetily: $*" >&2; exit 1; }
 toolchain_path() {
   # pnpm shim pinned to the repo version, then the Homebrew rustup keg (cargo, rustc).
   mkdir -p "$RUN_ROOT/bin"
-  if [ ! -x "$RUN_ROOT/bin/pnpm" ]; then
-    printf '#!/bin/sh\nexec npx -y pnpm@%s "$@"\n' "$PNPM_VERSION" > "$RUN_ROOT/bin/pnpm"
-    chmod +x "$RUN_ROOT/bin/pnpm"
-  fi
+  # Rewrite every run, so a shim left from an older pin does not stay.
+  printf '#!/bin/sh\nexec npx -y pnpm@%s "$@"\n' "$PNPM_VERSION" > "$RUN_ROOT/bin/pnpm"
+  chmod +x "$RUN_ROOT/bin/pnpm"
   export PATH="$RUN_ROOT/bin:/opt/homebrew/opt/rustup/bin:$PATH"
 }
 

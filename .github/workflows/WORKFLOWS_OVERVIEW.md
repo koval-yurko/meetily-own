@@ -2,6 +2,8 @@
 
 This document provides a quick overview of all available CI/CD workflows in this repository.
 
+**Platform:** all workflows build for macOS on Apple Silicon only. The Windows and Linux workflows were removed in refactor Phase 0.1.
+
 **Note:** All workflows in this repository use **manual triggers only** (`workflow_dispatch`). There are no automatic triggers from push or pull request events.
 
 ## Workflow Files
@@ -12,7 +14,7 @@ This document provides a quick overview of all available CI/CD workflows in this
 **Key Features:**
 - Signing OFF by default (faster builds)
 - Optional signing via workflow dispatch input
-- All platforms in parallel
+- macOS (Apple Silicon)
 - 14-day artifact retention
 
 **Triggers:**
@@ -48,60 +50,11 @@ This document provides a quick overview of all available CI/CD workflows in this
 
 ---
 
-### 3. **build-windows.yml** - Windows Standalone Builds
-**Purpose:** Build and test specifically for Windows x64
-
-**Key Features:**
-- DigiCert KeyLocker signing (cloud HSM)
-- Signs both MSI and NSIS installers
-- Signature verification with PowerShell
-- MSI installer validation
-
-**Triggers:**
-- Manual dispatch only
-
-**Use When:**
-- Windows-specific development
-- Testing Vulkan GPU acceleration
-- Verifying Windows-specific features
-
-**Outputs:**
-- `.msi` installer
-- `.exe` NSIS installer
-
----
-
-### 4. **build-linux.yml** - Linux Standalone Builds
-**Purpose:** Build and test for Linux distributions
-
-**Key Features:**
-- Support for Ubuntu 22.04 and 24.04
-- Multiple bundle formats (DEB, AppImage, RPM)
-- Tauri updater signing
-- AppImage compatibility fixes
-- Package verification
-
-**Triggers:**
-- Manual dispatch only
-
-**Use When:**
-- Linux-specific development
-- Testing Vulkan GPU acceleration
-- Verifying package formats
-
-**Outputs:**
-- `.deb` package (Ubuntu/Debian)
-- `.AppImage` portable
-- `.rpm` package (Fedora/RHEL)
-
----
-
-### 5. **build-test.yml** - Multi-Platform Test Builds
-**Purpose:** Test builds across all platforms with signing
+### 3. **build-test.yml** - Signed Test Builds
+**Purpose:** Signed test builds for macOS
 
 **Key Features:**
 - Signing ON by default
-- All platforms in parallel
 - Uses reusable `build.yml` workflow
 - 30-day artifact retention
 - Artifacts prefixed with `meetily-test-`
@@ -112,11 +65,10 @@ This document provides a quick overview of all available CI/CD workflows in this
 **Use When:**
 - Pre-release testing
 - Verifying signing infrastructure
-- Testing across all platforms simultaneously
 
 ---
 
-### 6. **build.yml** - Reusable Build Workflow
+### 4. **build.yml** - Reusable Build Workflow
 **Purpose:** Shared workflow used by other workflows
 
 **Key Features:**
@@ -128,7 +80,7 @@ This document provides a quick overview of all available CI/CD workflows in this
 
 ---
 
-### 7. **release.yml** - Production Release
+### 5. **release.yml** - Production Release
 **Purpose:** Create official releases with signed binaries
 
 **Key Features:**
@@ -136,7 +88,7 @@ This document provides a quick overview of all available CI/CD workflows in this
 - Creates GitHub Release (draft)
 - Version tags from `tauri.conf.json`
 - Uploads release assets
-- **macOS and Windows only** (Linux excluded from production releases)
+- **macOS only**
 - Auto-generates `latest.json` for Tauri updater
 - **Auto-increment versioning**: If tag exists, auto-increments (e.g., `0.1.1` -> `0.1.1.1` -> `0.1.1.2`, up to `.100`)
 
@@ -150,7 +102,6 @@ This document provides a quick overview of all available CI/CD workflows in this
 **Outputs:**
 - GitHub Release (draft)
 - macOS: DMG installer, app.tar.gz (updater), .sig
-- Windows: MSI installer (signed), NSIS installer (signed), .sig files
 - Updater manifest: latest.json
 - Release notes auto-generated
 
@@ -160,11 +111,9 @@ This document provides a quick overview of all available CI/CD workflows in this
 - If `v0.1.1.1` exists: creates `v0.1.1.2`
 - Maximum: `v0.1.1.100` (then update `tauri.conf.json`)
 
-**Note:** Linux builds are not included in releases. Use `build-linux.yml` for Linux testing.
-
 ---
 
-### 8. **pr-main-check.yml** - Validation Check
+### 6. **pr-main-check.yml** - Validation Check
 **Purpose:** Quick validation of version and configuration
 
 **Key Features:**
@@ -206,26 +155,15 @@ This document provides a quick overview of all available CI/CD workflows in this
 - Focus on macOS
 - Optional signing
 
-### "I need to test Windows-specific code..."
-- **Use `build-windows.yml`** (manual dispatch)
-- Focus on Windows
-- Optional signing
-
-### "I need to test Linux packages..."
-- **Use `build-linux.yml`** (manual dispatch)
-- Choose Ubuntu version
-- Choose bundle types
-
-### "I need signed builds for all platforms..."
+### "I need signed test builds..."
 - **Use `build-test.yml`** (manual dispatch)
-- All platforms
 - Signing enabled
 - Full verification
 
 ### "I'm ready to release..."
 - **Use `release.yml`** (manual dispatch)
 - Creates GitHub Release
-- All platforms, fully signed
+- Fully signed
 - Production-ready artifacts
 
 ---
@@ -239,8 +177,6 @@ build.yml (reusable)
 
 Standalone (don't use build.yml):
     |-- build-macos.yml
-    |-- build-windows.yml
-    |-- build-linux.yml
     |-- build-devtest.yml
     |-- pr-main-check.yml (validation only)
 ```
@@ -251,12 +187,10 @@ Standalone (don't use build.yml):
 
 | Workflow | Platforms | Default Signing | Speed | Retention | Use Case |
 |----------|-----------|----------------|-------|-----------|----------|
-| `build-devtest.yml` | All | OFF | Fast | 14 days | Development |
+| `build-devtest.yml` | macOS | OFF | Fast | 14 days | Development |
 | `build-macos.yml` | macOS | Optional | Medium | 30 days | macOS dev |
-| `build-windows.yml` | Windows | Optional | Medium | 30 days | Windows dev |
-| `build-linux.yml` | Linux | Optional | Medium | 30 days | Linux dev |
-| `build-test.yml` | All | ON | Slow | 30 days | Pre-release |
-| `release.yml` | macOS + Windows | REQUIRED | Slow | Permanent | Release |
+| `build-test.yml` | macOS | ON | Slow | 30 days | Pre-release |
+| `release.yml` | macOS | REQUIRED | Slow | Permanent | Release |
 
 ---
 
@@ -268,7 +202,7 @@ meetily-{workflow}-{platform}-{target}-{version}
 
 **Examples:**
 - `meetily-devtest-macOS-aarch64-apple-darwin-0.1.3`
-- `meetily-test-windows-x86_64-pc-windows-msvc-0.1.3`
+- `meetily-test-aarch64-apple-darwin` (`build.yml` names the artifact `<asset-prefix>-<target>`)
 - `meetily-macos-aarch64-release-0.1.3`
 
 ---
@@ -285,14 +219,7 @@ All workflows require these secrets to be configured:
 - `APPLE_TEAM_ID` - Team ID
 - `KEYCHAIN_PASSWORD` - Temporary keychain password
 
-### Windows Signing (DigiCert)
-- `SM_HOST` - DigiCert host URL
-- `SM_API_KEY` - API key
-- `SM_CLIENT_CERT_FILE_B64` - Client cert (base64)
-- `SM_CLIENT_CERT_PASSWORD` - Client cert password
-- `SM_CODE_SIGNING_CERT_SHA1_HASH` - Certificate hash
-
-### Tauri Updater (All Platforms)
+### Tauri Updater
 - `TAURI_SIGNING_PRIVATE_KEY` - Ed25519 private key
 - `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` - Key password
 
@@ -308,17 +235,12 @@ All workflows require these secrets to be configured:
 
 1. **Use devtest workflow** for routine development (fastest)
 2. **Enable signing** only when necessary (adds 10-15 minutes)
-3. **Test specific platforms** when working on platform-specific code
-4. **Run full builds** (`build-test.yml`) before releases
-5. **Cache is enabled** - subsequent builds are faster
+3. **Run full builds** (`build-test.yml`) before releases
+4. **Cache is enabled** - subsequent builds are faster
 
 ---
 
 ## Troubleshooting
-
-### Build fails with version error (Windows MSI)
-- Ensure version in `tauri.conf.json` doesn't contain non-numeric pre-release identifiers
-- Use `0.1.3` not `0.1.2-pro-trial`
 
 ### Signing fails
 - Verify all required secrets are configured
@@ -343,4 +265,4 @@ For issues with workflows:
 1. Check workflow logs in Actions tab
 2. Review this documentation
 3. Check `README_DEVTEST.md` for devtest-specific help
-4. Check `ACCELERATION_GUIDE.md` for GPU/performance info
+4. Check `ACCELERATION_GUIDE.md` for GPU acceleration on macOS
