@@ -1,0 +1,245 @@
+# Refactor plan: move Meetily logic to a Python sidecar
+
+Status: proposal. No application code changed.
+Date: 2026-12-06.
+Related: [System Design](system-design.md) (what the target is), [research report](../research/python-backend-sidecar.md) (why, options, risks).
+
+This document lists the phases and steps of the refactor in order. The System Design describes the target. This plan describes how to get there.
+
+**Decision (2026-12-06):** no local models. Transcription uses an external speech-to-text (STT) service: streaming over WebSocket for the live transcript, and an OpenAI-compatible batch API for import and re-transcription. Summaries use an external LLM (the request's "TTS" meant this summary model, as the user confirmed; no text-to-speech is planned). Whisper, Parakeet, the built-in summary model and `llama-helper` are removed. Details: [System Design section 9](system-design.md#9-external-stt-and-llm-no-local-models). Interface specification: [Model interfaces](model-interfaces.md).
+
+**Decisions (2026-12-06):** the app is built and tested for **macOS only** (Apple Silicon). The fork **does not take changes from upstream Meetily** any more; it is a full refactor. There is **no Apple Developer certificate**: the app is installed only on the owner's Mac.
+
+---
+
+## 1. Rules for all phases
+
+1. **Each phase ships on its own.** After each phase, `master` builds, the app works, and the pipeline publishes a version (see [Phase 0](#phase-0-own-updates-and-auto-release)).
+2. **The recording path does not change.** Audio capture, mix, VAD and the recording save stay in Rust in every phase. Recordings get mixed audio; transcription gets VAD-selected speech. Do not move or change this code as part of the refactor.
+3. **Move area by area, behind the same contract.** Keep the existing Tauri command names as thin Rust proxies while an area moves. Then the frontend changes 1 area at a time, not all at once.
+4. **One owner for the data.** In each phase, only 1 process writes a given table. When an area moves to Python, the Rust code for it stops writing in the same release.
+5. **No downgrade.** Database migrations only go forward. Fix a bad release with a new, higher version.
+6. **Test each phase in the Tauri app** on macOS before it goes to `master`: start the app, record a short meeting, see the live transcript, make a summary, restart the app. Use synthetic audio, not private meetings.
+7. **Remove dead code in the same phase.** When an area moves, delete its Rust code in that phase or the next one. Do not keep 2 working copies.
+8. **Download no models.** No phase adds a model download, and no verification run presses "Let's Go" in the current onboarding, because that starts the model downloads. Use synthetic audio and test accounts or self-hosted endpoints for the external services.
+
+## 2. Phase overview
+
+| Phase | Goal | Removes from Rust | Effort (rough) |
+| --- | --- | --- | --- |
+| [0](#phase-0-own-updates-and-auto-release) | pnpm 11.22.0; own update channel; each commit to `master` publishes a version | Nothing | 3–4 days |
+| [1](#phase-1-sidecar-skeleton) | Python sidecar starts, stops and ships on macOS | Nothing | 3–5 days |
+| [2](#phase-2-database-and-meetings-api) | Database and meetings/settings API in Python | `database/`, most of `api/` | 1–2 weeks |
+| [3](#phase-3-summaries-and-llm-providers) | Summaries through an external LLM only, in Python | `summary/`, provider folders, built-in model, `llama-helper` | 1–2 weeks |
+| [4](#phase-4-transcription) | Transcription through an external STT service; Rust streams speech chunks to Python | `whisper_engine/`, `parakeet_engine/`, transcription providers, model downloads | 2–3 weeks |
+| [5](#phase-5-cleanup) | Delete dead code, update the docs | Old and unused modules | 1 week |
+
+Phases 1–5 are phases 0–4 of the [research report](../research/python-backend-sidecar.md#6-migration-plan). Phase 0 is new.
+
+```mermaid
+flowchart LR
+    p0["0. pnpm 11, own updates<br/>+ auto-release"] --> p1["1. Sidecar<br/>skeleton"]
+    p1 --> p2["2. Database<br/>+ API"]
+    p2 --> p3["3. Summaries<br/>+ LLM"]
+    p3 --> p4["4. External STT<br/>(STT-B: /v1/listen + batch)"]
+    p4 --> p5["5. Cleanup"]
+```
+
+---
+
+## 3. Before you start
+
+Do these before Phase 0. Items marked **decision** need the owner.
+
+| # | Item | Why | Status |
+| --- | --- | --- | --- |
+| 1 | Commit and push the design documents and the `verify-meetily` skill. Merge them to `master` | Every phase card starts from `master` and reads these documents | Open |
+| 2 | ~~Decision: which platforms~~ **Decided: macOS only (Apple Silicon)** | Windows and Linux builds, workflows and platform code are removed (Phase 0.1 and Phase 5) | Done 2026-12-06 |
+| 3 | ~~Decision: upstream sync~~ **Decided: no upstream sync; full refactor** | No phase needs to keep upstream merges easy | Done 2026-12-06 |
+| 4 | Run the test baseline on the dev Mac: `cargo test` in `frontend/src-tauri` and the bun tests in `frontend/tests`. Write down failures that exist today | A phase must not be blamed for old failures | Done 2026-12-08, see [Test baseline](#test-baseline) |
+| 5 | Use GitHub-hosted runners (`macos-15`, Apple Silicon). The repository `koval-yurko/meetily-own` is **public**, so standard GitHub-hosted runners cost no minutes. Do not add a self-hosted runner on a public repository: a pull request from anyone could run code on that machine. Check that Actions are enabled and add the secrets | Phase 0 builds on every commit to `master` | Open: enable Actions, add secrets |
+| 6 | Make the updater signing key pair, and store it as GitHub secrets and in a password manager | Phase 0 step 0.2 | Open |
+| 7 | ~~Decision: Apple Developer certificate~~ **Decided: no certificate.** Use a free self-signed code-signing certificate instead of the ad-hoc signature (`signingIdentity: "-"`), see Phase 0 step 0.2.5 | With an ad-hoc signature every build has a new identity, so macOS can ask again for Microphone and Screen Recording permission after each update. A self-signed certificate keeps 1 identity | Open: make the certificate |
+| 8 | Service access in a local `.env` made from [`.env.example`](../../.env.example) (`.env` is git-ignored). Services are fixed (2026-12-08): STT-B Whisper turbo and the own LLM endpoint. Have: `STT_STREAM_API_KEY` (gateway), `CLAUDE_OCP_URL`, `CLAUDE_OCP_KEY`. All 3 tested on 2026-12-08 (live, batch and LLM) | Phase 3 needs the LLM, Phase 4 the live STT. See [Model interfaces sections 9 and 10](model-interfaces.md#9-local-env-variables) | Done 2026-12-08 |
+| 9 | Pick the Python version (3.12 is installed through `uv`) and the sidecar project layout (`python-backend/`) | Phase 1 freezes it with PyInstaller. PyInstaller support for new Python versions comes later | Open |
+| 10 | Plan 1 Kanban card for each phase, each with its own branch and done-when checks from this plan | Small reviewable changes; each phase ships alone (rule 1) | Open |
+
+Ready before this card: the toolchain on the dev Mac (cargo, cmake, pnpm, `llama-helper` staged), the [verify-meetily](../../.claude/skills/verify-meetily/SKILL.md) skill, draw.io for the diagrams, and the [model interfaces](model-interfaces.md).
+
+### Test baseline
+
+Run on 2026-12-08 on the dev Mac: macOS 26.6.1, Apple Silicon (arm64), rustc 1.99.1, bun 1.4.4. Code: commit `8379fc3` plus the test fix below. No model was downloaded.
+
+| Suite | Command (from `frontend/`) | Result |
+| --- | --- | --- |
+| Frontend | `bun test ./tests` | 65 pass, 0 fail (15 files) |
+| Rust | `cargo test --no-fail-fast` in `src-tauri` | 301 pass, 0 fail, 3 ignored (lib); 1 pass (other targets) |
+
+The first run had 2 failures. Both were fixed on 2026-12-08:
+
+1. `audio::device_detection::tests::test_builtin_mic_detection` expected `Unknown` for "MacBook Pro Microphone". On macOS, `detect` asks Core Audio first, and it returns `Wired` when the Mac has that built-in device. The test now checks that no name pattern matches and accepts `Wired` or `Unknown`.
+2. `audio::incremental_saver::tests::test_checkpoint_creation` failed with "FFmpeg not found". FFmpeg is now installed on the dev Mac (`brew install ffmpeg`). The test needs FFmpeg on the `PATH` or next to the test binary.
+
+The 3 ignored tests need real devices or audio files: `test_core_audio_capture`, `test_import_pipeline_decode_vad` and `test_system_audio_detector`.
+
+Note: the shell of a coding agent does not read `~/.zshrc`. Put `/opt/homebrew/opt/rustup/bin` on the `PATH` before you run `cargo` there.
+
+---
+
+## Phase 0: own updates and auto-release
+
+Why first: every later phase reaches the users through updates. The fork's builds now check the upstream releases. Details: [System Design section 8](system-design.md#8-updates-and-release-pipeline).
+
+### 0.1 Upgrade pnpm from 9.15.9 to 11.22.0
+
+Do this first, because it changes the same workflows as the release steps below.
+
+pnpm 11 does not read the `"pnpm"` field in `package.json`. With the current files, `pnpm install --frozen-lockfile` stops with `ERR_PNPM_LOCKFILE_CONFIG_MISMATCH`. A local test on 2026-12-06 passed after the overrides moved to `pnpm-workspace.yaml`, and `pnpm-lock.yaml` did not change.
+
+Steps:
+
+1. Make `frontend/pnpm-workspace.yaml` with the 5 overrides from `frontend/package.json`: `prosemirror-model` 1.25.3, `prosemirror-state` 1.4.3, `prosemirror-view` 1.41.3, `prosemirror-transform` 1.10.4, `prosemirror-tables` 1.8.1.
+2. Remove the `"pnpm"` field from `frontend/package.json`.
+3. Add `"packageManager": "pnpm@11.22.0"` to `frontend/package.json`, so that `corepack` and the CI use the same version. pnpm 11 needs Node.js 22.13 or later, so the workflows set `node-version: '22'` (Node 20 crashes in `pnpm store path`).
+4. Delete `build-linux.yml` and `build-windows.yml`, and remove the Linux and Windows entries from the matrix in `release.yml` and `build-devtest.yml` (macOS only). Then change `version: 9.15.9` to `11.22.0` in the `pnpm/action-setup` step of the remaining workflows: `build.yml`, `build-devtest.yml`, `build-macos.yml`.
+5. Change the version in the docs: `AGENTS.md`, `docs/BUILDING.md` (2 places), `frontend/README.md` (4 places).
+6. Check if pnpm 11 skipped dependency build scripts during the install. If a package needs its script, allow it in `pnpm-workspace.yaml`.
+
+Done when:
+
+- `pnpm install --frozen-lockfile` with pnpm 11.22.0 passes, and `pnpm-lock.yaml` does not change.
+- `pnpm run tauri:dev` starts the app, and the bun tests in `frontend/tests/` pass.
+- The CI build passes on macOS.
+- `git grep 9.15.9` finds nothing outside this plan.
+
+Status 2026-12-09: steps 1-6 done on the dev Mac. `pnpm install --frozen-lockfile` with pnpm 11.22.0 passes, and `pnpm-lock.yaml` does not change. No dependency has an install script, so `pnpm-workspace.yaml` allows none. The bun tests pass (65), and `tauri dev` starts the app. `build-test.yml` also lost its Linux and Windows entries. Open: the CI build on macOS. The workflow READMEs in `.github/workflows/` now describe macOS only.
+
+### 0.2 Own update channel and auto-release
+
+Steps:
+
+1. Make an updater key pair with `pnpm tauri signer generate`. Add `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` to the GitHub secrets. Keep a backup of the key in a password manager.
+2. In `frontend/src-tauri/tauri.conf.json`, set `plugins.updater.pubkey` to the new public key. Set `endpoints` to `https://github.com/koval-yurko/meetily-own/releases/latest/download/latest.json`. Set `version` to `0.6.0`.
+3. In `.github/workflows/build.yml`, add a `version` input. Write it into `tauri.conf.json` before `tauri-action` runs.
+4. In `.github/workflows/release.yml`:
+   - Add `push: branches: [master]` with `paths-ignore` for `docs/**` and `**/*.md`.
+   - Add a test job before the release job.
+   - Make the version `<major>.<minor>.<github.run_number>`.
+   - Publish the release (`draft: false`, `make_latest: true`) as the last step of `validate-release`.
+5. Code signing without an Apple Developer account:
+   - Make a self-signed code-signing certificate (Keychain Access → Certificate Assistant → Create a Certificate, type "Code Signing"). Export it as `.p12`.
+   - Store it as GitHub secrets (`APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`) and set `APPLE_SIGNING_IDENTITY` to its name. Do not set `APPLE_ID` or notarization secrets.
+   - In `build.yml`, keep the certificate import and remove the notarization step.
+   - On the owner's Mac, trust the certificate once. A downloaded first install needs "Open" from the Finder context menu, or `xattr -dr com.apple.quarantine /Applications/meetily.app`. Updates through the updater do not need this.
+6. In `UpdateDialog.tsx` / `updateService.ts`, do not install while a recording is active.
+
+Done when:
+
+- A commit to `master` makes a published release with a valid `latest.json`.
+- An installed older build of the fork finds the update, installs it and restarts.
+- A commit with only documentation does not make a release.
+
+---
+
+## Phase 1: sidecar skeleton
+
+Goal: prove the Python build, the packaging and the process lifecycle on macOS. No feature moves yet.
+
+Steps:
+
+1. Make `python-backend/` (new; do not reuse `backend/`). Use FastAPI, uvicorn, `uv`. Add `GET /health` that returns the version, and a `--version` fast path.
+2. Add the start arguments: `--port`, `--token`, `--parent-pid`, `--data-dir`, `--ffmpeg-path`. Bind to `127.0.0.1` only. Check the bearer token on every request. Allow CORS only for the Tauri origins.
+3. Add the parent-PID watchdog: Python exits when the app process stops.
+4. Freeze with PyInstaller as `meetily-backend-<target-triple>`. Add it to `bundle.externalBin` next to `llama-helper` and `ffmpeg`.
+5. In Rust, add the backend sidecar manager: pick a free port, make a token, start the process, wait for `/health`, restart with backoff after a crash, stop it on exit. Add the `get_backend_url` command.
+6. Add `prepare_for_update`: stop the sidecar before the updater replaces the app bundle.
+7. Dev mode: when `MEETILY_BACKEND_URL` is set, Rust does not start the sidecar. Stage a placeholder binary so that `tauri dev` compiles.
+8. CI: build the sidecar in `build.yml` before `tauri build`. Sign every `.so` and `.dylib` in the PyInstaller output with the same certificate as the app.
+
+Done when:
+
+- The installed app on macOS starts the sidecar, and the UI reads `/health` through `get_backend_url`.
+- After the app stops or crashes, no `meetily-backend` process stays.
+- An update from the previous version installs while the sidecar runs, and macOS does not ask again for Microphone or Screen Recording permission.
+- The app start time and the installer size are measured and written in this document.
+
+---
+
+## Phase 2: database and meetings API
+
+Upstream sync is not needed (decision 2026-12-06), so the schema and the API can change freely. Keep only the migration path for existing user databases.
+
+Steps:
+
+1. In Python, add the SQLite repository for the same `meeting_minutes.db` file and the same schema. Run the existing schema migrations in Python and keep their history, so that existing user databases open without change.
+2. Add the HTTP routes for meetings, transcripts, settings, search and export.
+3. Move the frontend calls 1 area at a time from `invoke('api_*')` to `fetch` with the token. During the move, the Rust `api_*` commands can forward to Python.
+4. The live transcript during a recording: Rust still writes the segments in this phase. Move that write to Python only in Phase 4, so that 1 process owns each table (rule 4).
+5. Delete `frontend/src-tauri/src/database/` and the moved parts of `api/` when no caller is left.
+
+Done when:
+
+- An existing user database from the previous version opens, and all old meetings show.
+- Create, rename, delete, search and export work through Python.
+- `grep` finds no frontend call to a removed `api_*` command.
+
+---
+
+## Phase 3: summaries and LLM providers
+
+Steps:
+
+1. In Python, add the summary service: templates and chunking for long transcripts. Implement the `LLM` interface from [Model interfaces section 4](model-interfaces.md#4-llm) with 1 adapter: an OpenAI-compatible chat client for the own endpoint (`CLAUDE_OCP_URL`, Bearer key). The endpoint has no Anthropic `/v1/messages`, so no Anthropic adapter is needed.
+2. Remove the built-in model: the provider "Built-in AI (Offline, No API needed)", the summary-model download in onboarding (`builtin_ai_*` commands, `src/lib/onboarding-summary-model.ts`) and `llama-helper`.
+3. Add `POST /summaries` and progress through Server-Sent Events. Change the summary screen from polling `api_get_summary` to SSE.
+4. Store API keys in the OS keychain. The database keeps only provider names, URLs and model names. Do not write keys to logs.
+5. In Settings → Summary and in onboarding, add the LLM settings (base URL, key, model chosen from `GET /v1/models`) and a "Test connection" button. Test `stream: true` on the endpoint; if it is not supported, report progress per chunk.
+6. Delete `summary/`, `openai/`, `anthropic/`, `groq/`, `openrouter/`, `ollama/` and `llama-helper/`. Remove `llama-helper` from `bundle.externalBin` and from the sidecar setup in `docs/BUILDING.md`.
+
+Done when:
+
+- The own endpoint (`CLAUDE_OCP_URL`) makes a summary for a short synthetic meeting with the model from `CLAUDE_OCP_MODEL`.
+- A summary failure (wrong key, no network) shows an error and leaves the transcript unchanged.
+- Onboarding no longer downloads a summary model, and the installer does not contain `llama-helper`.
+
+---
+
+## Phase 4: transcription
+
+The STT service is fixed: STT-B Whisper turbo. Live transcript: the `/v1/listen` WebSocket (Deepgram-style messages). Import and re-transcription: `POST /v1/audio/transcriptions`. Both go through the same gateway with the same API key. A live test on 2026-12-08 gave the first partial 1.9 s after the audio start and the final 0.6 s after `Finalize` ([Model interfaces section 10](model-interfaces.md#10-test-results-2026-12-08)). A live session costs about $0.80 per GPU hour (L4).
+
+Steps:
+
+1. In Python, implement `StreamingSTT` and `BatchSTT` from [Model interfaces sections 2 and 3](model-interfaces.md#2-live-stt): the `/v1/listen` adapter (send `Finalize` at each VAD speech end, `CloseStream` on stop, handle `Reconnect` after 3,540 s and the gateway close at 3,600 s) and the OpenAI-compatible batch adapter. Call `GET /health` when a recording starts, because a cold start takes 1–4 minutes. Add the fake STT server ([section 8](model-interfaces.md#8-test-doubles)) first, and test the adapters against it.
+2. Add `WS /transcribe` in the sidecar with the messages in [Model interfaces section 1](model-interfaces.md#1-audio-from-rust-to-the-sidecar-ws-transcribe), including the stream-time to recording-time mapping.
+3. In Rust, add the transcription bridge: send each VAD speech chunk to the sidecar WebSocket. Forward each segment as the same `transcript-update` Tauri event, so the recording screen does not change.
+4. On stop: drain the channel, send the last speech chunk, close the stream, wait for the last final segment, then complete. Keep the current flush behavior.
+5. If the sidecar or the STT service is not available during a recording, the recording still saves. Show "Transcription unavailable" and offer re-transcription through the batch API after stop.
+6. Use the batch client for file import and re-transcription. Python converts the file with the shared `ffmpeg` binary first.
+7. Replace the onboarding download step ("Getting things ready") with the STT settings (gateway URL, API key, language) and "Test connection". Remove `parakeet_download_model` and the Settings → Transcription model download.
+8. Move the transcript write to Python.
+9. Delete `whisper_engine/`, `parakeet_engine/`, the Rust transcription providers and the model manager.
+
+Done when:
+
+- A 30-minute synthetic meeting records on macOS. The recording file is complete, and the live transcript arrives through the streaming STT.
+- If the STT service is cut off during a recording (for example a wrong key or no network), the recording file is still complete, and re-transcription through the batch API makes the transcript afterwards.
+- File import works through the batch API.
+- A first run downloads nothing: the app data folder has no `models/` content after onboarding.
+
+---
+
+## Phase 5: cleanup
+
+Steps:
+
+1. Delete dead Rust files. `lib_old_complex.rs` and `audio_v2/` are not declared as modules in `lib.rs` today. Check again for callers before you delete them.
+2. Remove the Windows and Linux code: `audio/capture/` backends for WASAPI and PulseAudio, platform branches in `audio/devices/`, `sign-windows.ps1`, the Windows and Linux bundle settings in `tauri.conf.json`, and the Linux installer scripts and docs.
+3. Remove Rust dependencies that are not used now (`whisper-rs`, `ort`, `sqlx`, the LLM clients) and the GPU build features (`metal`, `coreml`, `vulkan`, `cuda`, `hipblas`, `openblas`) with their scripts (`scripts/auto-detect-gpu.js`, `tauri:dev:*` variants).
+4. Update `AGENTS.md`, `docs/architecture.md`, `docs/BUILDING.md` and the source map for the new layout.
+5. Update the System Design status from "proposal" to the real state.
+
+Done when:
+
+- `cargo build` has no warnings about unused modules or dependencies.
+- The docs describe the code as it is.

@@ -1,0 +1,168 @@
+#!/bin/bash
+# control-meetily: launch, inspect, drive and stop the Meetily Tauri dev app on macOS
+# for verification. Drives the real window through System Events (Accessibility).
+# Usage: control-meetily <command> [args]   (run `control-meetily help`)
+set -u
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+REPO="$(cd "$HERE/../../../.." && pwd)"
+FRONTEND="$REPO/frontend"
+RUN_ROOT="${MEETILY_VERIFY_ROOT:-/tmp/meetily-verify}"
+STATE="$RUN_ROOT/state"            # pid files and the live log of the instance we started
+EVIDENCE="${MEETILY_EVIDENCE_DIR:-$RUN_ROOT/evidence}"   # survives stop; outside the repo so it is never committed
+DATA_DIR="$HOME/Library/Application Support/com.meetily.ai"
+DB="$DATA_DIR/meeting_minutes.sqlite"   # database/manager.rs; meeting_minutes.db is only the legacy import name
+PROC="meetily"                     # cargo package name = process name in System Events
+DEV_PORT=3118                      # Next.js dev server (tauri.conf.json devUrl)
+PNPM_VERSION="11.22.0"              # AGENTS.md pin
+
+mkdir -p "$STATE" "$EVIDENCE"
+
+die() { echo "control-meetily: $*" >&2; exit 1; }
+
+toolchain_path() {
+  # pnpm shim pinned to the repo version, then the Homebrew rustup keg (cargo, rustc).
+  mkdir -p "$RUN_ROOT/bin"
+  # Rewrite every run, so a shim left from an older pin does not stay.
+  printf '#!/bin/sh\nexec npx -y pnpm@%s "$@"\n' "$PNPM_VERSION" > "$RUN_ROOT/bin/pnpm"
+  chmod +x "$RUN_ROOT/bin/pnpm"
+  export PATH="$RUN_ROOT/bin:/opt/homebrew/opt/rustup/bin:$PATH"
+}
+
+our_pid() { [ -f "$STATE/launcher.pid" ] && cat "$STATE/launcher.pid"; }
+is_ours_running() { local p; p=$(our_pid) && kill -0 "$p" 2>/dev/null; }
+app_pid() { pgrep -x "$PROC" | head -1; }
+
+osa() { osascript -e "$1" 2>&1; }
+
+cmd_launch() {
+  is_ours_running && die "an instance started by this skill is already running (pid $(our_pid)); run stop first"
+  [ -n "$(app_pid)" ] && die "a '$PROC' process is running that this skill did not start; refusing to drive or kill it (single-instance app, shared data dir)"
+  lsof -nP -iTCP:$DEV_PORT -sTCP:LISTEN >/dev/null 2>&1 && die "port $DEV_PORT is busy; another dev server is running"
+  [ -f "$FRONTEND/src-tauri/binaries/llama-helper-$(/opt/homebrew/opt/rustup/bin/rustc -vV | sed -n 's/^host: //p')" ] \
+    || die "llama-helper is not staged; see docs/BUILDING.md#first-run-sidecar-setup"
+  toolchain_path
+  [ -d "$FRONTEND/node_modules" ] || (cd "$FRONTEND" && CI=true pnpm install --frozen-lockfile) || die "pnpm install failed"
+  : > "$STATE/app.log"
+  local feature; feature=$(cd "$FRONTEND" && node scripts/auto-detect-gpu.js 2>/dev/null)   # same pick as scripts/tauri-auto.js
+  local features=""; [ -n "$feature" ] && [ "$feature" != "none" ] && features="-- --features $feature"
+  # Next.js compiles pages on first request. If the webview asks first, app/layout.js can time out
+  # (ChunkLoadError overlay, page dead, Cmd+R does not reload). So: start `pnpm dev` ourselves, warm the
+  # routes, then run `tauri dev` with beforeDevCommand disabled. Own process group so stop kills exactly this tree.
+  (cd "$FRONTEND" && exec perl -e 'setpgrp(0,0); exec @ARGV' bash -c "
+    pnpm dev &
+    until curl -sf -o /dev/null http://localhost:$DEV_PORT/; do sleep 2; done
+    for r in / /settings /meeting-details /notes; do curl -s -o /dev/null --max-time 600 http://localhost:$DEV_PORT\$r; done
+    echo '[verify] dev server warmed'
+    exec pnpm tauri dev --config '{\"build\":{\"beforeDevCommand\":\"\"}}' $features
+  ") >> "$STATE/app.log" 2>&1 &
+  echo $! > "$STATE/launcher.pid"
+  echo "launched (pid $(our_pid), features: ${feature:-none}), log: $STATE/app.log; waiting for the window..."
+  local t=0 limit="${1:-1800}"
+  until osa "tell application \"System Events\" to exists window 1 of process \"$PROC\"" | grep -q true; do
+    is_ours_running || { tail -30 "$STATE/app.log"; die "launcher exited before the window appeared"; }
+    grep -q "error\[E" "$STATE/app.log" && { grep -m5 "error\[E" "$STATE/app.log"; die "Rust compile error"; }
+    sleep 5; t=$((t+5)); [ $t -ge "$limit" ] && die "no window after ${limit}s; see $STATE/app.log"
+  done
+  # Window exists; ready means the web UI has rendered controls, not only the native frame.
+  t=0
+  until [ "$(cmd_count_controls)" -ge 1 ]; do sleep 2; t=$((t+2)); [ $t -ge 120 ] && die "window has no UI controls after 120s"; done
+  cmd_tree | grep -q "Unhandled Runtime Error" && die "Next.js error overlay in the window; run: control-meetily tree | head -40"
+  grep -q "Application setup complete" "$STATE/app.log" || echo "warning: 'Application setup complete' not in log yet"
+  echo "ready: window '$PROC' with UI controls, no error overlay"
+}
+
+cmd_count_controls() {
+  osascript -l JavaScript "$HERE/ax.js" tree 2>/dev/null | grep -c '^AXButton | [^ |]' | tr -d ' '
+}
+
+cmd_doctor() {
+  local ok=0
+  if is_ours_running; then echo "ok   launcher pid $(our_pid) (started by this skill)"; else echo "FAIL no launcher started by this skill"; ok=1; fi
+  local ap; ap=$(app_pid)
+  if [ -n "$ap" ]; then echo "ok   app process '$PROC' pid $ap"; else echo "FAIL app process '$PROC' not running"; ok=1; fi
+  if [ -n "$ap" ] && [ -n "$(our_pid)" ] && ps -o pgid= -p "$ap" | grep -qw "$(ps -o pgid= -p "$(our_pid)" | tr -d ' ')"; then
+    echo "ok   app belongs to our process group"; else echo "FAIL app is not in our process group (not ours?)"; ok=1; fi
+  if lsof -nP -iTCP:$DEV_PORT -sTCP:LISTEN >/dev/null 2>&1; then echo "ok   dev server listening on $DEV_PORT"; else echo "FAIL nothing on port $DEV_PORT"; ok=1; fi
+  if osa "tell application \"System Events\" to exists window 1 of process \"$PROC\"" | grep -q true; then
+    echo "ok   window present: $(osa "tell application \"System Events\" to get name of window 1 of process \"$PROC\"")"
+  else echo "FAIL no window (Accessibility denied or app not up)"; ok=1; fi
+  echo "info labeled buttons=$(cmd_count_controls) branch=$(git -C "$REPO" rev-parse --abbrev-ref HEAD) head=$(git -C "$REPO" rev-parse --short HEAD)"
+  [ -f "$DB" ] && echo "info db: $DB" || echo "info db not created yet"
+  return $ok
+}
+
+# tree [filter]: role | name | description | value | x,y,w,h of every labeled element (filter: grep -i)
+cmd_tree() { osascript -l JavaScript "$HERE/ax.js" tree 2>&1 | grep -i -- "${1:-.}"; }
+
+# click <AXRole> <text>: AXPress the first element of that role whose name/description/title is exactly <text>
+cmd_click() { osascript -l JavaScript "$HERE/ax.js" press "$1" "$2" 2>&1; }
+
+# set <AXRole> <text> <value>: set the value of a text field found by its label
+cmd_set() { osascript -l JavaScript "$HERE/ax.js" set "$1" "$2" "$3" 2>&1; }
+
+# wait-for <text> [timeout]: wait until any element shows <text> in name/description/value
+cmd_wait_for() {
+  local text="$1" limit="${2:-60}" t=0
+  until cmd_tree | grep -qF -- "$text"; do sleep 2; t=$((t+2)); [ $t -ge "$limit" ] && die "timeout waiting for '$text'"; done
+  echo "found '$text'"
+}
+
+cmd_type() { osa "tell application \"System Events\" to tell process \"$PROC\" to (set frontmost to true) & (keystroke \"$1\")"; }
+cmd_key() { osa "tell application \"System Events\" to tell process \"$PROC\" to (set frontmost to true) & (key code $1)"; }
+
+# shot <name>: screenshot of the app window + AX tree, saved under the evidence dir
+cmd_shot() {
+  local name="${1:-shot}"
+  local dir="$EVIDENCE/$(date +%Y%m%d-%H%M%S)-$name"
+  mkdir -p "$dir"
+  local geo; geo=$(osa "tell application \"System Events\" to tell process \"$PROC\" to (get position of window 1) & (get size of window 1)" | tr -d ' ')
+  osa "tell application \"System Events\" to tell process \"$PROC\" to set frontmost to true" >/dev/null; sleep 0.5
+  screencapture -x -R"$geo" "$dir/window.png" || die "screencapture failed (Screen Recording permission?)"
+  cmd_tree > "$dir/ax-tree.txt"
+  echo "$dir"
+}
+
+cmd_logs() { tail -n "${1:-40}" "$STATE/app.log"; }
+
+cmd_db() {
+  [ -f "$DB" ] || die "no database at $DB"
+  sqlite3 -readonly "$DB" "$1"
+}
+
+cmd_stop() {
+  local p; p=$(our_pid) || { echo "nothing started by this skill"; return 0; }
+  local pg; pg=$(ps -o pgid= -p "$p" 2>/dev/null | tr -d ' ')
+  if [ -n "$pg" ]; then kill -TERM -- "-$pg" 2>/dev/null; sleep 3; kill -KILL -- "-$pg" 2>/dev/null; fi
+  rm -f "$STATE/launcher.pid"
+  local t=0; while lsof -nP -iTCP:$DEV_PORT -sTCP:LISTEN >/dev/null 2>&1; do sleep 1; t=$((t+1)); [ $t -ge 15 ] && break; done
+  [ -n "$(app_pid)" ] && echo "warning: a '$PROC' process is still running (not killed: not in our group)"
+  cp "$STATE/app.log" "$EVIDENCE/last-app.log" 2>/dev/null
+  echo "stopped process group $pg; log copied to $EVIDENCE/last-app.log; evidence kept in $EVIDENCE"
+}
+
+# reset-data: move the app data dir aside (never delete) so the next launch is a first run
+cmd_reset_data() {
+  is_ours_running && die "stop the app first"
+  [ -n "$(app_pid)" ] && die "a '$PROC' process is running"
+  [ -d "$DATA_DIR" ] || { echo "no data dir; already a first run"; return 0; }
+  local dst="$RUN_ROOT/data-backup-$(date +%Y%m%d-%H%M%S)"
+  mv "$DATA_DIR" "$dst" && echo "moved $DATA_DIR -> $dst"
+}
+
+case "${1:-help}" in
+  launch) shift; cmd_launch "$@";;
+  doctor) cmd_doctor;;
+  tree) shift; cmd_tree "$@";;
+  click) shift; [ $# -eq 2 ] || die "usage: click <AXRole> <name>"; cmd_click "$1" "$2";;
+  set) shift; [ $# -eq 3 ] || die "usage: set <AXRole> <label> <value>"; cmd_set "$1" "$2" "$3";;
+  wait-for) shift; cmd_wait_for "$@";;
+  type) shift; cmd_type "$1";;
+  key) shift; cmd_key "$1";;
+  shot) shift; cmd_shot "$@";;
+  logs) shift; cmd_logs "$@";;
+  db) shift; cmd_db "$1";;
+  stop) cmd_stop;;
+  reset-data) cmd_reset_data;;
+  *) sed -n '2,4p' "$0"; echo "commands: launch [timeout] | doctor | tree [filter] | click <role> <name> | set <role> <label> <value> | wait-for <text> [timeout] | type <text> | key <code> | shot <name> | logs [n] | db <sql> | stop | reset-data";;
+esac

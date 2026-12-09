@@ -5,7 +5,7 @@ This document explains how to use the `build-devtest.yml` workflow for building 
 ## Overview
 
 The DevTest workflow is specifically designed for development and testing purposes. It:
-- Builds for all platforms (macOS, Windows, Linux)
+- Builds for macOS on Apple Silicon (Windows and Linux were removed in refactor Phase 0.1)
 - Has **code signing disabled by default** to speed up builds
 - Allows **optional signing** via workflow dispatch input
 - Uploads artifacts for testing
@@ -27,7 +27,7 @@ The workflow runs via **manual dispatch only**:
 
 ### Sign the build
 - **Unchecked (default)**: Fast builds without code signing (~25-30 minutes)
-- **Checked**: Full code signing for all platforms (~35-45 minutes)
+- **Checked**: Full code signing (~35-45 minutes)
 
 ### Upload build artifacts
 - **Checked (default)**: Artifacts are uploaded and available for download
@@ -35,14 +35,11 @@ The workflow runs via **manual dispatch only**:
 
 ## Build Matrix
 
-The workflow builds for all platforms in parallel:
+The workflow builds 1 target:
 
 | Platform | Target | Output |
 |----------|--------|--------|
 | macOS (Apple Silicon) | aarch64-apple-darwin | DMG + App |
-| Windows (x64) | x86_64-pc-windows-msvc | MSI + NSIS |
-| Linux (Ubuntu 22.04) | x86_64-unknown-linux-gnu | DEB |
-| Linux (Ubuntu 24.04) | x86_64-unknown-linux-gnu | AppImage + RPM |
 
 ## Code Signing Details
 
@@ -54,22 +51,15 @@ When signing is enabled:
 - Signs both DMG and .app bundle
 - Verifies signatures with `codesign` and `spctl`
 
-### Windows
-- Uses **DigiCert KeyLocker** (cloud HSM)
-- Signs both MSI and NSIS installers
-- Verifies signatures with PowerShell
-
-### Linux
+### Tauri updater
 - Uses **Tauri updater signing** (Ed25519)
-- Signs update manifests for auto-updater
+- Signs the update bundle for the auto-updater
 
 ## Build Artifacts
 
 Artifacts are automatically uploaded and retained for **14 days**:
 
 - **macOS**: `*.dmg`, `*.app`, `*.app.tar.gz`, `*.app.tar.gz.sig`
-- **Windows**: `*.msi`, `*.msi.sig`, `*.exe`, `*.exe.sig`
-- **Linux**: `*.deb`, `*.AppImage`, `*.rpm`
 
 ### Downloading Artifacts
 
@@ -102,13 +92,11 @@ Artifacts are automatically uploaded and retained for **14 days**:
 
 ## Hardware Acceleration
 
-Each platform uses optimal hardware acceleration:
+The macOS build uses Metal:
 
 | Platform | Acceleration | Performance |
 |----------|-------------|-------------|
 | macOS | Metal GPU | 10-15x faster than CPU |
-| Windows | Vulkan GPU | 5-10x faster than CPU |
-| Linux | OpenBLAS CPU | 2-3x faster than vanilla CPU |
 
 ## Troubleshooting
 
@@ -128,7 +116,6 @@ Each platform uses optimal hardware acceleration:
 **Solutions:**
 1. Check that all required secrets are configured:
    - `APPLE_CERTIFICATE`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID`
-   - `SM_HOST`, `SM_API_KEY`, `SM_CODE_SIGNING_CERT_SHA1_HASH`
    - `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`
 2. Review workflow logs for specific error messages
 3. Try running without signing first to isolate the issue
@@ -167,13 +154,11 @@ Located at: `.github/workflows/build-devtest.yml`
 Key configuration:
 - **Default signing:** OFF
 - **Artifact retention:** 14 days
-- **Parallel builds:** All platforms simultaneously
+- **Platform:** macOS (Apple Silicon)
 - **Trigger:** Manual dispatch only
 
 ## Related Workflows
 
 - `build-macos.yml` - macOS-specific builds with signing
-- `build-windows.yml` - Windows-specific builds with signing
-- `build-linux.yml` - Linux-specific builds with signing
-- `build-test.yml` - All platforms with signing (pre-release)
+- `build-test.yml` - Signed macOS builds (pre-release)
 - `release.yml` - Production release workflow

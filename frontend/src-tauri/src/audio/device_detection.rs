@@ -440,9 +440,11 @@ mod tests {
 
     #[test]
     fn test_builtin_mic_detection() {
+        // No name pattern matches a built-in mic.
+        assert_eq!(InputDeviceKind::detect_by_name("MacBook Pro Microphone"), None);
+        // Core Audio reports Wired when this Mac has the device, otherwise detect falls through to Unknown.
         let kind = InputDeviceKind::detect("MacBook Pro Microphone", 0, 0);
-        // Should fall through to Unknown (no Bluetooth pattern, no buffer size)
-        assert_eq!(kind, InputDeviceKind::Unknown);
+        assert!(matches!(kind, InputDeviceKind::Wired | InputDeviceKind::Unknown), "got {:?}", kind);
     }
 
     #[test]

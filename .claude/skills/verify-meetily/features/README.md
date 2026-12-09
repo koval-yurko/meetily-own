@@ -1,0 +1,41 @@
+# Meetily verification map
+
+This map is the source for verifying Meetily's user-facing behavior. Read this index before you drive the app. Then use the matching feature file as the recipe.
+
+## Baseline preconditions
+
+- Launch with `control-meetily launch` from the repo root. Require `ready:` and an all-`ok` `control-meetily doctor`.
+- A first-run baseline is `control-meetily reset-data` before `launch`. It moves the data dir aside and never deletes it.
+- No models are installed on this machine, by decision. In the current app, completing onboarding needs a model download, so every feature after onboarding is blocked until refactor Phase 3 (external LLM) and Phase 4 (external STT) replace the download step. Do not press "Let's Go".
+- Recording also needs Microphone and System Audio permission for the dev binary `target/debug/meetily`.
+- Never drive an instance that this run did not start. `doctor` checks the process group.
+
+## Driving conventions
+
+- `C=.claude/skills/verify-meetily/scripts/control-meetily`.
+- Find controls with `$C tree <filter>`. Act with `$C click <AXRole> "<exact text>"`. Wait with `$C wait-for "<text>"`, never with a fixed sleep.
+- Commands are literal. Button text is case and punctuation exact (`Let's Go` has a straight apostrophe).
+- Icon-only buttons have no accessible name. Their position comes from `tree` in the same run. Write it down in the report.
+
+## Proof and skip reporting
+
+- Run `$C shot <feature-id>-<step>` before and after each action. The folder holds the window PNG and the AX tree.
+- Confirm a change with a second view: `onboarding-status.json`, `$C db "<sql>"`, files under `~/Movies/meetily-recordings/`, or `$C logs`.
+- Record the feature ID and the entry point (button, sidebar, tray) with each artifact.
+- If a precondition is missing (no model, no permission, no network), report the journey as failed with the reason. Do not use another path and call it verified.
+
+## Feature entry contract
+
+Each feature file has an H1 title, 1 paragraph, then exactly these H2 sections: `Sub-features`, `How to get to it (user POV)`, `Driving it with control-meetily`, `Gotchas`.
+
+## Features
+
+| Feature | File | Proven with this skill |
+| --- | --- | --- |
+| First-run onboarding | [onboarding.md](./onboarding.md) | `onboarding-welcome` and `onboarding-overview`, proven 2026-12-06. `onboarding-download-start` was proven once, but it is now forbidden (no models) |
+| Record a meeting | [recording.md](./recording.md) | Blocked: needs a model until Phase 4 |
+| Meetings list and details | [meetings.md](./meetings.md) | Blocked: needs a recorded or imported meeting |
+| Generate a summary | [summary.md](./summary.md) | Blocked: needs Phase 3 (external LLM) |
+| Settings | [settings.md](./settings.md) | Blocked: needs onboarding completed |
+
+Not mapped yet: "Import Audio" (sidebar, beta flag `importAndRetranscribe`, default on). Its file picker is a native macOS dialog outside the app window. The tray menu and the Notes page (`/notes`) are not mapped either.
