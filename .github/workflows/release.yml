@@ -18,6 +18,12 @@ concurrency:
 jobs:
   # STEP 1: Frontend tests must pass before anything is built or published
   test:
+    # Same guard as build-macos: every job needs this one, so a refused run skips all of them and leaves no draft release.
+    if: >-
+      github.repository == 'koval-yurko/meetily-own' &&
+      github.ref == 'refs/heads/master' &&
+      github.actor == 'koval-yurko' &&
+      github.triggering_actor == 'koval-yurko'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -96,14 +102,22 @@ jobs:
             return data.id
 
   # STEP 3: Build macOS (Apple Silicon) and upload the assets to the draft release
+  # Runs on the owner's Mac (actions-runner/README.md). Never add pull_request, pull_request_target,
+  # issue_comment or workflow_run triggers to this workflow.
   build-macos:
     needs: create-release
+    if: >-
+      github.repository == 'koval-yurko/meetily-own' &&
+      github.ref == 'refs/heads/master' &&
+      github.actor == 'koval-yurko' &&
+      github.triggering_actor == 'koval-yurko'
     permissions:
       contents: write
     uses: ./.github/workflows/build.yml
     with:
       ref: ${{ github.sha }}
       platform: "macos-latest"
+      runs-on: '["self-hosted", "macOS", "ARM64", "meetily-mac"]'
       target: "aarch64-apple-darwin"
       build-args: "--target aarch64-apple-darwin"
       version: ${{ needs.create-release.outputs.version }}

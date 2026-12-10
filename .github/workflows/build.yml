@@ -48,12 +48,17 @@ on:
         required: false
         type: string
         default: ""
+      runs-on:
+        description: 'JSON label list of a self-hosted runner, e.g. ["self-hosted","meetily-mac"]. Empty runs on the GitHub-hosted `platform`.'
+        required: false
+        type: string
+        default: ""
 
 jobs:
   build:
     permissions:
       contents: write
-    runs-on: ${{ inputs.platform }}
+    runs-on: ${{ inputs.runs-on != '' && fromJSON(inputs.runs-on) || inputs.platform }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -61,6 +66,8 @@ jobs:
           repository: ${{ inputs.repository }}
           ref: ${{ inputs.ref }}
           fetch-depth: 0
+          # The job checkout stays on a self-hosted runner; do not leave the token in .git/config.
+          persist-credentials: false
 
       - name: Get version from tauri.conf.json.
         id: get-version
@@ -502,7 +509,8 @@ jobs:
         run: rustup target add ${{ inputs.target }}
 
       - name: Import Apple Developer Certificate
-        if: contains(inputs.platform, 'macos') && inputs.sign-binaries
+        # Not on the self-hosted Mac: the certificate is in the owner's login keychain, and this step would replace the default keychain.
+        if: contains(inputs.platform, 'macos') && inputs.sign-binaries && inputs.runs-on == ''
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -520,8 +528,8 @@ jobs:
       - name: Verify certificate
         if: contains(inputs.platform, 'macos') && inputs.sign-binaries
         run: |
-          CERT_INFO=$(security find-identity -v -p codesigning build.keychain | grep "Developer ID Application")
-          CERT_ID=$(echo "$CERT_INFO" | awk -F'"' '{print $2}')
+          CERT_INFO=$(security find-identity -v -p codesigning ${{ inputs.runs-on == '' && 'build.keychain' || '' }} | grep "Developer ID Application")
+          CERT_ID=$(echo "$CERT_INFO" | awk -F'"' 'NR==1 {print $2}')
           echo "CERT_ID=$CERT_ID" >> $GITHUB_ENV
           echo "Certificate imported: $CERT_ID"
 
@@ -656,8 +664,9 @@ jobs:
           APPLE_ID_PASSWORD: ${{ inputs.sign-binaries && secrets.APPLE_ID_PASSWORD || '' }}
           APPLE_PASSWORD: ${{ inputs.sign-binaries && secrets.APPLE_PASSWORD || '' }}
           APPLE_TEAM_ID: ${{ inputs.sign-binaries && secrets.APPLE_TEAM_ID || '' }}
-          APPLE_CERTIFICATE: ${{ inputs.sign-binaries && secrets.APPLE_CERTIFICATE || '' }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ inputs.sign-binaries && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+          # Empty on the self-hosted Mac: with a certificate, Tauri imports it into a temporary keychain it adds to the owner's search list.
+          APPLE_CERTIFICATE: ${{ inputs.sign-binaries && inputs.runs-on == '' && secrets.APPLE_CERTIFICATE || '' }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ inputs.sign-binaries && inputs.runs-on == '' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
           APPLE_SIGNING_IDENTITY: ${{ inputs.sign-binaries && env.CERT_ID || '' }}
           # Tauri updater signing (ALWAYS enabled for .sig files)
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
