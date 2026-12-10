@@ -18,6 +18,12 @@ concurrency:
 jobs:
   # STEP 1: Frontend tests must pass before anything is built or published
   test:
+    # Same guard as build-macos: every job needs this one, so a refused run skips all of them and leaves no draft release.
+    if: >-
+      github.repository == 'koval-yurko/meetily-own' &&
+      github.ref == 'refs/heads/master' &&
+      github.actor == 'koval-yurko' &&
+      github.triggering_actor == 'koval-yurko'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -96,18 +102,27 @@ jobs:
             return data.id
 
   # STEP 3: Build macOS (Apple Silicon) and upload the assets to the draft release
+  # Runs on the owner's Mac (actions-runner/README.md). Never add pull_request, pull_request_target,
+  # issue_comment or workflow_run triggers to this workflow.
   build-macos:
     needs: create-release
+    if: >-
+      github.repository == 'koval-yurko/meetily-own' &&
+      github.ref == 'refs/heads/master' &&
+      github.actor == 'koval-yurko' &&
+      github.triggering_actor == 'koval-yurko'
     permissions:
       contents: write
     uses: ./.github/workflows/build.yml
     with:
       ref: ${{ github.sha }}
       platform: "macos-latest"
+      runs-on: '["self-hosted", "macOS", "ARM64", "meetily-mac"]'
       target: "aarch64-apple-darwin"
       build-args: "--target aarch64-apple-darwin"
       version: ${{ needs.create-release.outputs.version }}
-      # Developer ID signature + notarization (APPLE_* secrets)
+      # Developer ID signature. No notarization here: it would wait for Apple's queue (minutes to hours).
+      # The optional `notarize` job below sends the DMG to Apple after the release.
       sign-binaries: true
       asset-prefix: "meetily"
       upload-artifacts: false  # tauri-action uploads directly to the release
@@ -206,3 +221,25 @@ jobs:
             gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets" --jq '.[] | "\(.name) (\(.size / 1048576 | floor)MB)"'
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # STEP 6 (optional, off): send the published DMG to Apple's notary service without waiting.
+  # Only removes the Gatekeeper warning when a browser-downloaded DMG is opened; updates do not need it.
+  # Turn on: repository variable NOTARIZE_AFTER_RELEASE = true. Result: `xcrun notarytool info <id>`.
+  notarize:
+    needs: [create-release, validate-release]
+    if: vars.NOTARIZE_AFTER_RELEASE == 'true'
+    runs-on: macos-latest
+    steps:
+      - name: Submit DMG for notarization (no wait)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.create-release.outputs.version }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          gh release download "v${VERSION}" --repo "$GITHUB_REPOSITORY" --pattern '*aarch64.dmg' --dir dmg
+          xcrun notarytool submit dmg/*.dmg --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" \
+            --no-wait --output-format json > submit.json
+          echo "Notarization submitted for v${VERSION}: id $(jq -r .id submit.json)" | tee -a "$GITHUB_STEP_SUMMARY"

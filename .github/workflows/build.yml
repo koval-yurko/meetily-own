@@ -32,6 +32,11 @@ on:
         required: false
         type: boolean
         default: false
+      notarize:
+        description: "Notarize during the build (needs sign-binaries). The build then waits for Apple's notary queue, minutes to hours."
+        required: false
+        type: boolean
+        default: false
       repository:
         required: false
         type: string
@@ -48,12 +53,17 @@ on:
         required: false
         type: string
         default: ""
+      runs-on:
+        description: 'JSON label list of a self-hosted runner, e.g. ["self-hosted","meetily-mac"]. Empty runs on the GitHub-hosted `platform`.'
+        required: false
+        type: string
+        default: ""
 
 jobs:
   build:
     permissions:
       contents: write
-    runs-on: ${{ inputs.platform }}
+    runs-on: ${{ inputs.runs-on != '' && fromJSON(inputs.runs-on) || inputs.platform }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -61,6 +71,8 @@ jobs:
           repository: ${{ inputs.repository }}
           ref: ${{ inputs.ref }}
           fetch-depth: 0
+          # The job checkout stays on a self-hosted runner; do not leave the token in .git/config.
+          persist-credentials: false
 
       - name: Get version from tauri.conf.json.
         id: get-version
@@ -189,6 +201,8 @@ jobs:
           workspaces: ". -> target"
           prefix-key: ${{ runner.os == 'Windows' && 'windows-portable-v1' || (runner.os == 'Linux' && inputs.target == 'x86_64-unknown-linux-gnu' && 'linux-portable-v1') || 'v0-rust' }}
           key: ${{ inputs.platform }}-${{ inputs.target }}-vulkan-v2
+          # Self-hosted: the post step would delete every file that was in $CARGO_HOME/bin, including the runner's own rustup.
+          cache-bin: ${{ inputs.runs-on == '' }}
 
       - name: install dependencies (ubuntu 22.04)
         if: contains(inputs.platform, 'ubuntu-22.04')
@@ -502,7 +516,8 @@ jobs:
         run: rustup target add ${{ inputs.target }}
 
       - name: Import Apple Developer Certificate
-        if: contains(inputs.platform, 'macos') && inputs.sign-binaries
+        # Not on the self-hosted Mac: the certificate is in the owner's login keychain, and this step would replace the default keychain.
+        if: contains(inputs.platform, 'macos') && inputs.sign-binaries && inputs.runs-on == ''
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -516,14 +531,33 @@ jobs:
           security import certificate.p12 -k build.keychain -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" build.keychain
           security find-identity -v -p codesigning build.keychain
+          # For tauri-action: on the self-hosted Mac these must stay unset (it signs from the login keychain).
+          {
+            echo "APPLE_CERTIFICATE<<APPLE_CERTIFICATE_EOF"; echo "$APPLE_CERTIFICATE"; echo "APPLE_CERTIFICATE_EOF"
+            echo "APPLE_CERTIFICATE_PASSWORD=$APPLE_CERTIFICATE_PASSWORD"
+          } >> "$GITHUB_ENV"
 
       - name: Verify certificate
         if: contains(inputs.platform, 'macos') && inputs.sign-binaries
         run: |
-          CERT_INFO=$(security find-identity -v -p codesigning build.keychain | grep "Developer ID Application")
-          CERT_ID=$(echo "$CERT_INFO" | awk -F'"' '{print $2}')
+          CERT_INFO=$(security find-identity -v -p codesigning ${{ inputs.runs-on == '' && 'build.keychain' || '' }} | grep "Developer ID Application")
+          CERT_ID=$(echo "$CERT_INFO" | awk -F'"' 'NR==1 {print $2}')
           echo "CERT_ID=$CERT_ID" >> $GITHUB_ENV
           echo "Certificate imported: $CERT_ID"
+
+      - name: Enable notarization
+        # Tauri notarizes when APPLE_ID, APPLE_PASSWORD and APPLE_TEAM_ID exist, even empty, so they are set only here.
+        if: contains(inputs.platform, 'macos') && inputs.sign-binaries && inputs.notarize
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          {
+            echo "APPLE_ID=$APPLE_ID"
+            echo "APPLE_PASSWORD=$APPLE_PASSWORD"
+            echo "APPLE_TEAM_ID=$APPLE_TEAM_ID"
+          } >> "$GITHUB_ENV"
 
       - name: Configure build acceleration
         if: contains(inputs.platform, 'macos')
@@ -652,12 +686,9 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          APPLE_ID: ${{ inputs.sign-binaries && secrets.APPLE_ID || '' }}
-          APPLE_ID_PASSWORD: ${{ inputs.sign-binaries && secrets.APPLE_ID_PASSWORD || '' }}
-          APPLE_PASSWORD: ${{ inputs.sign-binaries && secrets.APPLE_PASSWORD || '' }}
-          APPLE_TEAM_ID: ${{ inputs.sign-binaries && secrets.APPLE_TEAM_ID || '' }}
-          APPLE_CERTIFICATE: ${{ inputs.sign-binaries && secrets.APPLE_CERTIFICATE || '' }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ inputs.sign-binaries && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+          # APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID come from "Enable notarization" via $GITHUB_ENV, only with inputs.notarize.
+          # APPLE_CERTIFICATE(_PASSWORD) come from "Import Apple Developer Certificate" via $GITHUB_ENV, GitHub-hosted only.
+          # Not set here: Tauri imports any set APPLE_CERTIFICATE, even an empty one, and fails with SecKeychainItemImport.
           APPLE_SIGNING_IDENTITY: ${{ inputs.sign-binaries && env.CERT_ID || '' }}
           # Tauri updater signing (ALWAYS enabled for .sig files)
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}

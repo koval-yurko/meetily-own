@@ -77,3 +77,5 @@ experiments/
 target/
 
 frontend/src-tauri/binaries/
+# Self-hosted runner program, credentials and work folder (actions-runner/README.md). Never `git clean -x` here.
+actions-runner/runner/

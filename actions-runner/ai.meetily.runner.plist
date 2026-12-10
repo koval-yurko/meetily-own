@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>ai.meetily.runner</string>
+
+  <key>WorkingDirectory</key>
+  <string>/Users/koval/dev/test/meetily-own/actions-runner/runner</string>
+
+  <!-- GitHub requires a custom service to start the runner through runsvc.sh.
+       caffeinate keeps the Mac awake while the runner runs. -->
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/caffeinate</string>
+    <string>-dimsu</string>
+    <string>/Users/koval/dev/test/meetily-own/actions-runner/runner/runsvc.sh</string>
+  </array>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <!-- As in the runner's own plist template: tells the runner it runs as a
+         service, so a self-update restarts it in place. -->
+    <key>ACTIONS_RUNNER_SVC</key>
+    <string>1</string>
+  </dict>
+
+  <!-- No SessionCreate (unlike GitHub's template): a new security session cannot
+       use the unlocked login keychain, and codesign fails with errSecInternalComponent. -->
+
+  <key>RunAtLoad</key>
+  <true/>
+
+  <key>KeepAlive</key>
+  <true/>
+
+  <key>ThrottleInterval</key>
+  <integer>30</integer>
+
+  <key>ProcessType</key>
+  <string>Interactive</string>
+
+  <key>StandardOutPath</key>
+  <string>/Users/koval/Library/Logs/meetily-own/runner.log</string>
+
+  <key>StandardErrorPath</key>
+  <string>/Users/koval/Library/Logs/meetily-own/runner.err.log</string>
+</dict>
+</plist>
