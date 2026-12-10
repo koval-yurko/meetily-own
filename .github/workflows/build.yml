@@ -43,6 +43,11 @@ on:
         required: false
         type: boolean
         default: false
+      version:
+        description: "App version to build (written into tauri.conf.json). Empty keeps the version in the file."
+        required: false
+        type: string
+        default: ""
 
 jobs:
   build:
@@ -60,8 +65,20 @@ jobs:
       - name: Get version from tauri.conf.json.
         id: get-version
         shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
-          VERSION=$(grep -o '"version": "[^"]*"' frontend/src-tauri/tauri.conf.json | cut -d'"' -f4)
+          if [[ -n "$INPUT_VERSION" ]]; then
+            python3 - <<'PYCODE'
+          import json, os
+          path = 'frontend/src-tauri/tauri.conf.json'
+          conf = json.load(open(path))
+          conf['version'] = os.environ['INPUT_VERSION']
+          json.dump(conf, open(path, 'w'), indent=2)
+          PYCODE
+            echo "Version set from input: $INPUT_VERSION"
+          fi
+          VERSION=$(python3 -c "import json; print(json.load(open('frontend/src-tauri/tauri.conf.json'))['version'])")
           echo "Application version from tauri.conf.json: $VERSION"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 

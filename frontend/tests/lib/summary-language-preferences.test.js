@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, mock, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 
 const invokeMock = mock(async () => null);
 
@@ -47,6 +47,11 @@ function installFailingLocalStorage() {
 }
 
 describe("summary language local fallback", () => {
+  // Remove the fake window: a leftover window makes later test files load framer-motion in browser mode.
+  afterEach(() => {
+    Reflect.deleteProperty(globalThis, "window");
+  });
+
   let storageValues;
 
   beforeEach(() => {
