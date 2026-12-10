@@ -8,7 +8,7 @@ This document lists the phases and steps of the refactor in order. The System De
 
 **Decision (2026-12-06):** no local models. Transcription uses an external speech-to-text (STT) service: streaming over WebSocket for the live transcript, and an OpenAI-compatible batch API for import and re-transcription. Summaries use an external LLM (the request's "TTS" meant this summary model, as the user confirmed; no text-to-speech is planned). Whisper, Parakeet, the built-in summary model and `llama-helper` are removed. Details: [System Design section 9](system-design.md#9-external-stt-and-llm-no-local-models). Interface specification: [Model interfaces](model-interfaces.md).
 
-**Decisions (2026-12-06):** the app is built and tested for **macOS only** (Apple Silicon). The fork **does not take changes from upstream Meetily** any more; it is a full refactor. There is **no Apple Developer certificate**: the app is installed only on the owner's Mac.
+**Decisions (2026-12-06):** the app is built and tested for **macOS only** (Apple Silicon). The fork **does not take changes from upstream Meetily** any more; it is a full refactor. The app is signed with the owner's **Developer ID Application** certificate and notarized (changed 2026-12-10; the first plan was a self-signed certificate).
 
 ---
 
@@ -59,7 +59,7 @@ Do these before Phase 0. Items marked **decision** need the owner.
 | 4 | Run the test baseline on the dev Mac: `cargo test` in `frontend/src-tauri` and the bun tests in `frontend/tests`. Write down failures that exist today | A phase must not be blamed for old failures | Done 2026-12-08, see [Test baseline](#test-baseline) |
 | 5 | Use GitHub-hosted runners (`macos-15`, Apple Silicon). The repository `koval-yurko/meetily-own` is **public**, so standard GitHub-hosted runners cost no minutes. Do not add a self-hosted runner on a public repository: a pull request from anyone could run code on that machine. Check that Actions are enabled and add the secrets | Phase 0 builds on every commit to `master` | Open: enable Actions, add secrets |
 | 6 | Make the updater signing key pair, and store it as GitHub secrets and in a password manager | Phase 0 step 0.2 | Open |
-| 7 | ~~Decision: Apple Developer certificate~~ **Decided: no certificate.** Use a free self-signed code-signing certificate instead of the ad-hoc signature (`signingIdentity: "-"`), see Phase 0 step 0.2.5 | With an ad-hoc signature every build has a new identity, so macOS can ask again for Microphone and Screen Recording permission after each update. A self-signed certificate keeps 1 identity | Open: make the certificate |
+| 7 | ~~Decision: Apple Developer certificate~~ **Decided 2026-12-10: the owner's Developer ID Application certificate (team `4FWU8YBV4X`) + notarization**, see Phase 0 step 0.2.5. Rejected: the self-signed certificate from 2026-12-06 | With an ad-hoc signature every build has a new identity, so macOS can ask again for Microphone and Screen Recording permission after each update. A Developer ID keeps 1 identity, and notarization removes the Gatekeeper warning on the first install | Done 2026-12-10: 6 secrets added |
 | 8 | Service access in a local `.env` made from [`.env.example`](../../.env.example) (`.env` is git-ignored). Services are fixed (2026-12-08): STT-B Whisper turbo and the own LLM endpoint. Have: `STT_STREAM_API_KEY` (gateway), `CLAUDE_OCP_URL`, `CLAUDE_OCP_KEY`. All 3 tested on 2026-12-08 (live, batch and LLM) | Phase 3 needs the LLM, Phase 4 the live STT. See [Model interfaces sections 9 and 10](model-interfaces.md#9-local-env-variables) | Done 2026-12-08 |
 | 9 | Pick the Python version (3.12 is installed through `uv`) and the sidecar project layout (`python-backend/`) | Phase 1 freezes it with PyInstaller. PyInstaller support for new Python versions comes later | Open |
 | 10 | Plan 1 Kanban card for each phase, each with its own branch and done-when checks from this plan | Small reviewable changes; each phase ships alone (rule 1) | Open |
@@ -126,11 +126,10 @@ Steps:
    - Add a test job before the release job.
    - Make the version `<major>.<minor>.<github.run_number>`.
    - Publish the release (`draft: false`, `make_latest: true`) as the last step of `validate-release`.
-5. Code signing without an Apple Developer account:
-   - Make a self-signed code-signing certificate (Keychain Access → Certificate Assistant → Create a Certificate, type "Code Signing"). Export it as `.p12`.
-   - Store it as GitHub secrets (`APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`) and set `APPLE_SIGNING_IDENTITY` to its name. Do not set `APPLE_ID` or notarization secrets.
-   - In `build.yml`, keep the certificate import and remove the notarization step.
-   - On the owner's Mac, trust the certificate once. A downloaded first install needs "Open" from the Finder context menu, or `xattr -dr com.apple.quarantine /Applications/meetily.app`. Updates through the updater do not need this.
+5. Code signing with the owner's Developer ID and notarization:
+   - Export `Developer ID Application: Yurii Kovalchuk (4FWU8YBV4X)` with its private key from Keychain Access as `.p12`.
+   - GitHub secrets: `APPLE_CERTIFICATE` (base64 of the `.p12`), `APPLE_CERTIFICATE_PASSWORD`, `KEYCHAIN_PASSWORD` (temporary CI keychain), `APPLE_ID`, `APPLE_PASSWORD` (app-specific password), `APPLE_TEAM_ID`. `build.yml` finds the identity by "Developer ID Application"; `tauri-action` notarizes when the 3 `APPLE_ID` secrets are set.
+   - `release.yml`: `sign-binaries: true`. `signingIdentity` in `tauri.conf.json` stays `"-"`, so local dev builds stay ad-hoc signed.
 6. In `UpdateDialog.tsx` / `updateService.ts`, do not install while a recording is active.
 
 Done when:

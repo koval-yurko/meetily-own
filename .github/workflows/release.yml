@@ -107,8 +107,8 @@ jobs:
       target: "aarch64-apple-darwin"
       build-args: "--target aarch64-apple-darwin"
       version: ${{ needs.create-release.outputs.version }}
-      # shortcut: ad-hoc code signature until the self-signed certificate exists (Phase 0.2 step 5); then set true.
-      sign-binaries: false
+      # Developer ID signature + notarization (APPLE_* secrets)
+      sign-binaries: true
       asset-prefix: "meetily"
       upload-artifacts: false  # tauri-action uploads directly to the release
       release-id: ${{ needs.create-release.outputs.release-id }}

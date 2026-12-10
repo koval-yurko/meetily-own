@@ -8,6 +8,22 @@
 import { check, Update } from '@tauri-apps/plugin-updater';
 import { relaunch } from '@tauri-apps/plugin-process';
 import { getVersion } from '@tauri-apps/api/app';
+import { invoke } from '@tauri-apps/api/core';
+
+export const RECORDING_BLOCKS_UPDATE = 'Stop the recording before you install the update.';
+
+/**
+ * Asks the native side if a recording runs (paused counts as running).
+ * An install restarts the app, which would end the recording, so a failed check counts as recording.
+ */
+export async function isRecordingActive(): Promise<boolean> {
+  try {
+    return await invoke<boolean>('is_recording');
+  } catch (error) {
+    console.error('Failed to read recording state before update:', error);
+    return true;
+  }
+}
 
 export interface UpdateInfo {
   available: boolean;
@@ -95,6 +111,10 @@ export class UpdateService {
     update: Update,
     onProgress?: (progress: UpdateProgress) => void
   ): Promise<void> {
+    if (await isRecordingActive()) {
+      throw new Error(RECORDING_BLOCKS_UPDATE);
+    }
+
     try {
       // Download the update
       await update.download();
@@ -104,8 +124,11 @@ export class UpdateService {
         onProgress({ downloaded: 100, total: 100, percentage: 100 });
       }
 
-      // Install and relaunch
+      // Install and relaunch; a recording may have started during the download
       await update.install();
+      if (await isRecordingActive()) {
+        return;
+      }
       await relaunch();
     } catch (error) {
       console.error('Failed to download/install update:', error);

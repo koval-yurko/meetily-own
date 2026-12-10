@@ -9,7 +9,7 @@ import {
   DialogTitle,
 } from './ui/dialog';
 import { Button } from './ui/button';
-import { updateService, UpdateInfo, UpdateProgress } from '@/services/updateService';
+import { updateService, UpdateInfo, UpdateProgress, isRecordingActive, RECORDING_BLOCKS_UPDATE } from '@/services/updateService';
 import { check, Update } from '@tauri-apps/plugin-updater';
 import { relaunch } from '@tauri-apps/plugin-process';
 import { toast } from 'sonner';
@@ -77,6 +77,12 @@ export function UpdateDialog({ open, onOpenChange, updateInfo }: UpdateDialogPro
       return; // This should never happen, but TypeScript needs this check
     }
 
+    // An install restarts the app, which would end a running recording.
+    if (await isRecordingActive()) {
+      setError(RECORDING_BLOCKS_UPDATE);
+      return;
+    }
+
     setIsDownloading(true);
     setError(null);
     setProgress({ downloaded: 0, total: 0, percentage: 0 });
@@ -123,6 +129,15 @@ export function UpdateDialog({ open, onOpenChange, updateInfo }: UpdateDialogPro
       });
 
       console.log('[UpdateDialog] Update installed successfully');
+
+      // A recording may have started during the download: keep it running and restart later.
+      if (await isRecordingActive()) {
+        setIsDownloading(false);
+        handleOpenChange(false);
+        toast.info('Update installed. Restart Meetily after the recording to use the new version.');
+        return;
+      }
+
       toast.success('Update installed successfully. The app will restart...');
 
       // Mark download as complete before closing

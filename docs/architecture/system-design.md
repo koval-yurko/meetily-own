@@ -3,7 +3,7 @@
 Status: proposal. No application code changed.
 Date: 2026-12-06.
 Decision (2026-12-06): the target uses **external** speech-to-text and an **external** LLM. The app ships and downloads **no models**. See [section 9](#9-external-stt-and-llm-no-local-models).
-Decisions (2026-12-06): **macOS only** (Apple Silicon); **no upstream sync** with Meetily; **no Apple Developer certificate** (a self-signed certificate signs the app, see [section 8.2](#82-target-own-update-channel)).
+Decisions (2026-12-06): **macOS only** (Apple Silicon); **no upstream sync** with Meetily; the app is signed with the owner's **Developer ID** and notarized (changed 2026-12-10 from a self-signed certificate, see [section 8.2](#82-target-own-update-channel)).
 Related: [research report](../research/python-backend-sidecar.md) (options, voicebox analysis, risks, effort).
 
 This document uses the [C4 model](https://c4model.com/) levels:
@@ -423,7 +423,7 @@ Problems for the fork:
 | Signing key | A new key pair from `pnpm tauri signer generate`. Keep the private key and its password only in GitHub secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, and in a password manager as a backup |
 | `pubkey` | The new public key |
 | `endpoints` | `https://github.com/koval-yurko/meetily-own/releases/latest/download/latest.json` |
-| macOS code signing | Separate from updater signing. No Apple Developer certificate (decision 2026-12-06): sign with a free self-signed certificate, so the app keeps 1 identity and macOS keeps the Microphone and Screen Recording permissions after updates. No notarization, so the first install of a downloaded build shows a Gatekeeper warning, but updates still work, because the updater checks its own `.sig` |
+| macOS code signing | Separate from updater signing. The owner's Developer ID Application certificate signs the app in CI, and `tauri-action` notarizes it (decision 2026-12-10). The app keeps 1 identity, so macOS keeps the Microphone and Screen Recording permissions after updates, and the first install shows no Gatekeeper warning. The updater still checks its own `.sig` |
 
 **Warning:** if the private key is lost, installed apps cannot accept any new update. The users must then install a new version by hand.
 
