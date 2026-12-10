@@ -1,16 +1,50 @@
 name: "Release"
 
+# Every push to master that changes more than docs builds, signs and publishes a release.
+# Version: <major>.<minor> from tauri.conf.json + the run number of this workflow.
 on:
+  push:
+    branches: [master]
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
   workflow_dispatch:
 
-# Prevent duplicate releases
+# One release at a time; a newer push waits instead of cancelling a running release.
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: false  # Don't cancel releases, fail instead
+  cancel-in-progress: false
 
 jobs:
-  # STEP 1: Create draft release first
+  # STEP 1: Frontend tests must pass before anything is built or published
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.22.0
+          run_install: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+
+      # shortcut: frontend bun tests only; cargo test needs a macOS runner and FFmpeg. Add it when macOS runner time allows.
+      - name: Frontend tests
+        working-directory: frontend
+        run: bun test ./tests
+
+  # STEP 2: Compute the version and create a draft release
   create-release:
+    needs: test
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -23,21 +57,21 @@ jobs:
         with:
           fetch-depth: 0  # Fetch all tags
 
-      - name: Get version from tauri.conf.json and check for existing tags
+      - name: Compute version <major>.<minor>.<run_number>
         id: get-version
         shell: bash
         run: |
-          BASE_VERSION=$(grep -o '"version": "[^"]*"' frontend/src-tauri/tauri.conf.json | cut -d'"' -f4)
+          BASE_VERSION=$(python3 -c "import json; print(json.load(open('frontend/src-tauri/tauri.conf.json'))['version'])")
+          MAJOR_MINOR=$(echo "$BASE_VERSION" | cut -d. -f1,2)
+          VERSION="${MAJOR_MINOR}.${{ github.run_number }}"
           echo "Base version from tauri.conf.json: $BASE_VERSION"
 
-          git fetch --tags
-          VERSION="$BASE_VERSION"
           if git rev-parse -q --verify "refs/tags/v${VERSION}" >/dev/null; then
-            echo "ERROR: Tag v${VERSION} already exists; bump the application version before releasing."
+            echo "ERROR: Tag v${VERSION} already exists."
             exit 1
           fi
 
-          echo "Final version: $VERSION"
+          echo "Release version: $VERSION"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Create Draft Release
@@ -58,33 +92,28 @@ jobs:
             console.log(`Created draft release with ID: ${data.id}`)
             return data.id
 
-  # STEP 2: Build all platforms and upload directly to release
-  build-all-platforms:
+  # STEP 3: Build macOS (Apple Silicon) and upload the assets to the draft release
+  build-macos:
     needs: create-release
     permissions:
       contents: write
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: "macos-latest" # for Apple Silicon only (M1 and above)
-            args: "--target aarch64-apple-darwin"
-            target: "aarch64-apple-darwin"
-
     uses: ./.github/workflows/build.yml
     with:
       ref: ${{ github.sha }}
-      platform: ${{ matrix.platform }}
-      target: ${{ matrix.target }}
-      build-args: ${{ matrix.args }}
-      sign-binaries: true
+      platform: "macos-latest"
+      target: "aarch64-apple-darwin"
+      build-args: "--target aarch64-apple-darwin"
+      version: ${{ needs.create-release.outputs.version }}
+      # shortcut: ad-hoc code signature until the self-signed certificate exists (Phase 0.2 step 5); then set true.
+      sign-binaries: false
       asset-prefix: "meetily"
-      upload-artifacts: false  # tauri-action uploads directly to release
+      upload-artifacts: false  # tauri-action uploads directly to the release
       release-id: ${{ needs.create-release.outputs.release-id }}
     secrets: inherit
 
+  # STEP 4: Verify the updater signature, upload latest.json and publish the release
   validate-release:
-    needs: [create-release, build-all-platforms]
+    needs: [create-release, build-macos]
     # minisign is only packaged for Ubuntu 23.04+ (not 22.04), so this job runs on 24.04.
     runs-on: ubuntu-24.04
     permissions:
@@ -114,9 +143,10 @@ jobs:
           import base64, json, os, subprocess
           from datetime import datetime, timezone
           from pathlib import Path
+          from urllib.parse import quote
 
           root = Path('release-assets')
-          for pattern, signed in [('*aarch64.dmg', False), ('*aarch64.app.tar.gz', True), ('*64_en-US.msi', True), ('*-setup.exe', True), ('*.deb', True), ('*.AppImage', True)]:
+          for pattern, signed in [('*aarch64.dmg', False), ('*aarch64.app.tar.gz', True)]:
               matches = list(root.glob(pattern))
               if len(matches) != 1:
                   raise SystemExit(f'Expected exactly one {pattern}, found {len(matches)}')
@@ -126,113 +156,50 @@ jobs:
                   decoded = root / 'signature.minisig'
                   decoded.write_bytes(base64.b64decode(signature.read_text().strip(), validate=True))
                   subprocess.run(['minisign', '-Vm', str(asset), '-p', str(root / 'public.key'), '-x', str(decoded)], check=True)
-          from urllib.parse import quote
-          platforms = {}
-          for target, pattern in [
-              ('darwin-aarch64', '*aarch64.app.tar.gz'),
-              ('darwin-aarch64-app', '*aarch64.app.tar.gz'),
-              ('windows-x86_64-nsis', '*-setup.exe'),
-              ('windows-x86_64-msi', '*64_en-US.msi'),
-              ('windows-x86_64', '*-setup.exe'),
-              ('linux-x86_64-deb', '*.deb'),
-              ('linux-x86_64-appimage', '*.AppImage'),
-          ]:
-              asset = next(root.glob(pattern))
-              platforms[target] = {
-                  'url': f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/v{os.environ['VERSION']}/{quote(asset.name)}",
-                  'signature': Path(str(asset) + '.sig').read_text().strip(),
-              }
-          manifest = {'version': os.environ['VERSION'], 'notes': '', 'pub_date': datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z'), 'platforms': platforms}
+
+          asset = next(root.glob('*aarch64.app.tar.gz'))
+          entry = {
+              'url': f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/v{os.environ['VERSION']}/{quote(asset.name)}",
+              'signature': Path(str(asset) + '.sig').read_text().strip(),
+          }
+          manifest = {
+              'version': os.environ['VERSION'],
+              'notes': '',
+              'pub_date': datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z'),
+              'platforms': {'darwin-aarch64': entry, 'darwin-aarch64-app': entry},
+          }
           (root / 'latest.json').write_text(json.dumps(manifest, indent=2) + '\n')
           PYCODE
           upload_url=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" --jq '.upload_url | split("{")[0]')
           gh api --method POST "$upload_url" --header "Content-Type: application/json" \
             --raw-field "name=latest.json" --input release-assets/latest.json
 
-  # STEP 3: Show release summary
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ needs.create-release.outputs.release-id }}
+        run: |
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" \
+            -F draft=false -f make_latest=true --jq '.html_url'
+
+  # STEP 5: Show release summary
   release-summary:
     needs: [create-release, validate-release]
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
-      - name: Get release assets and latest.json
-        id: release-info
-        run: |
-          VERSION="${{ needs.create-release.outputs.version }}"
-          RELEASE_ID="${{ needs.create-release.outputs.release-id }}"
-
-          echo "## Release Assets" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-
-          # List all release assets
-          echo "### Files in Release" >> $GITHUB_STEP_SUMMARY
-          echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
-          gh api repos/${{ github.repository }}/releases/${RELEASE_ID}/assets --jq '.[] | "\(.name) (\(.size / 1048576 | floor)MB)"' >> $GITHUB_STEP_SUMMARY
-          echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-
-          # Download and show latest.json
-          echo "### latest.json content" >> $GITHUB_STEP_SUMMARY
-          LATEST_JSON_ID=$(gh api --paginate "repos/${{ github.repository }}/releases/$RELEASE_ID/assets" --jq '.[] | select(.name == "latest.json") | .id')
-          gh api "repos/${{ github.repository }}/releases/assets/$LATEST_JSON_ID" --header "Accept: application/octet-stream" > latest.json
-          if [ -f latest.json ]; then
-            echo "\`\`\`json" >> $GITHUB_STEP_SUMMARY
-            cat latest.json >> $GITHUB_STEP_SUMMARY
-            echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
-          fi
-          echo "" >> $GITHUB_STEP_SUMMARY
-
-          # Download links
-          echo "### Download Links" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "**Release page:** https://github.com/${{ github.repository }}/releases/tag/v${VERSION}" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "**Download all as ZIP:** https://github.com/${{ github.repository }}/archive/refs/tags/v${VERSION}.zip" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "**Manual S3 upload:** Download latest.json from release and upload to \`s3://meetily-updates/latest.json\`" >> $GITHUB_STEP_SUMMARY
+      - name: Release summary
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Release Summary
+          VERSION: ${{ needs.create-release.outputs.version }}
+          RELEASE_ID: ${{ needs.create-release.outputs.release-id }}
         run: |
-          echo "============================================"
-          echo "=== Release Created Successfully ==="
-          echo "============================================"
-          echo "Version: v${{ needs.create-release.outputs.version }}"
-          echo "Release URL: https://github.com/${{ github.repository }}/releases/tag/v${{ needs.create-release.outputs.version }}"
-          echo ""
-          echo "Uploaded assets (via tauri-action):"
-          echo "  - macOS: DMG installer + app.tar.gz (for updater) + .sig"
-          echo "  - Windows: MSI + NSIS installers (SIGNED via signCommand) + .sig files"
-          echo "  - Linux: DEB and AppImage packages + .sig files"
-          echo "  - Updater manifest: latest.json (generated after validation)"
-          echo ""
-          echo "Next steps:"
-          echo "  1. Review the draft release"
-          echo "  2. Edit release notes if needed"
-          echo "  3. Publish the release when ready"
-          echo "============================================"
-
-          # Add to GitHub Step Summary
-          echo "## Release Created Successfully" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "**Version:** v${{ needs.create-release.outputs.version }}" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "**Release URL:** [View Release](https://github.com/${{ github.repository }}/releases/tag/v${{ needs.create-release.outputs.version }})" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### Uploaded Assets" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "| Platform | Assets |" >> $GITHUB_STEP_SUMMARY
-          echo "|----------|--------|" >> $GITHUB_STEP_SUMMARY
-          echo "| **macOS** | DMG installer, app.tar.gz (updater), .sig |" >> $GITHUB_STEP_SUMMARY
-          echo "| **Windows** | MSI installer (SIGNED), NSIS installer (SIGNED), .sig files |" >> $GITHUB_STEP_SUMMARY
-          echo "| **Linux** | DEB, AppImage and signatures |" >> $GITHUB_STEP_SUMMARY
-          echo "| **Updater** | latest.json manifest (generated after validation) |" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### Next Steps" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "1. [Review the draft release](https://github.com/${{ github.repository }}/releases/tag/v${{ needs.create-release.outputs.version }})" >> $GITHUB_STEP_SUMMARY
-          echo "2. Edit release notes if needed" >> $GITHUB_STEP_SUMMARY
-          echo "3. Publish the release when ready" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
+          {
+            echo "## Release v${VERSION} published"
+            echo ""
+            echo "**Release page:** https://github.com/${GITHUB_REPOSITORY}/releases/tag/v${VERSION}"
+            echo ""
+            echo "### Files in release"
+            echo '```'
+            gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets" --jq '.[] | "\(.name) (\(.size / 1048576 | floor)MB)"'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
