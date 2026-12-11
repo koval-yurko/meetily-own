@@ -10,9 +10,9 @@ FRONTEND="$REPO/frontend"
 RUN_ROOT="${MEETILY_VERIFY_ROOT:-/tmp/meetily-verify}"
 STATE="$RUN_ROOT/state"            # pid files and the live log of the instance we started
 EVIDENCE="${MEETILY_EVIDENCE_DIR:-$RUN_ROOT/evidence}"   # survives stop; outside the repo so it is never committed
-DATA_DIR="$HOME/Library/Application Support/com.meetily.ai"
+DATA_DIR="$HOME/Library/Application Support/work.kovalchuk.yurii.meetily-own-preview"
 DB="$DATA_DIR/meeting_minutes.sqlite"   # database/manager.rs; meeting_minutes.db is only the legacy import name
-PROC="meetily"                     # cargo package name = process name in System Events
+PROC="meetily-own"                     # cargo package name = process name in System Events
 DEV_PORT=3118                      # Next.js dev server (tauri.conf.json devUrl)
 PNPM_VERSION="11.22.0"              # AGENTS.md pin
 

@@ -8,7 +8,7 @@ A user starts a recording. Meetily captures the microphone and the system audio,
 - `record-live-transcript`: segments appear while speech plays. The empty state is "Listening for speech...".
 - `record-pause-resume`: the "Pause recording" / "Resume recording" controls. The paused state shows "Recording paused".
 - `record-stop-save`: "Stop recording", then "Stopping..." and "Processing recording...", then the toast "Recording saved successfully!", then the app opens `/meeting-details?id=...`.
-- `record-files`: `~/Movies/meetily-recordings/<meeting>/` holds `audio.mp4`, `transcripts.json` and `metadata.json`.
+- `record-files`: `~/Movies/meetily-own-recordings/<meeting>/` holds `audio.mp4`, `transcripts.json` and `metadata.json`.
 
 ## How to get to it (user POV)
 
@@ -30,11 +30,11 @@ Preconditions:
 - **Side effects.**
   - `$C db "select id,title,created_at from meetings order by created_at desc limit 1"` shows the new row.
   - `$C db "select count(*) from transcripts where meeting_id=(select id from meetings order by created_at desc limit 1)"` is greater than 0.
-  - `ls ~/Movies/meetily-recordings/` has a new folder with `audio.mp4`.
+  - `ls ~/Movies/meetily-own-recordings/` has a new folder with `audio.mp4`.
 
 ## Gotchas
 
 - Not proven yet. The record, pause and stop controls are icon buttons whose text is only in tooltips. Expect unnamed `AXButton`s in `tree`.
 - The first recording triggers macOS permission dialogs for the dev binary. They are system dialogs, not part of the app window. A user must answer them.
 - `transcript-update` arrives only for speech that VAD selected. Silence gives no segments, which is correct behavior and not a failure.
-- The recording folder is set in Settings → Recordings ("Save Location"). Read it there if `~/Movies/meetily-recordings` is empty.
+- The recording folder is set in Settings → Recordings ("Save Location"). Read it there if `~/Movies/meetily-own-recordings` is empty.

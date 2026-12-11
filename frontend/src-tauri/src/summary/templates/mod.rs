@@ -31,7 +31,7 @@
 //! # Custom Templates
 //!
 //! Users can add custom templates to:
-//! - macOS: `~/Library/Application Support/Meetily/templates/`
+//! - macOS: `~/Library/Application Support/Meetily-Own/templates/`
 //! - Windows: `%APPDATA%\Meetily\templates\`
 //! - Linux: `~/.config/Meetily/templates/`
 //!

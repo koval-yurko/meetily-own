@@ -5,7 +5,7 @@
 // Elements print as: role | name | description | value | x,y,w,h
 function run(argv) {
   const se = Application('System Events');
-  const proc = se.processes.byName('meetily');
+  const proc = se.processes.byName('meetily-own');
   if (!proc.exists()) throw new Error('process meetily not running');
   const win = proc.windows[0];
   const mode = argv[0] || 'tree';

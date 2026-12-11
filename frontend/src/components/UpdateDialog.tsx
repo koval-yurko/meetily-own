@@ -134,7 +134,7 @@ export function UpdateDialog({ open, onOpenChange, updateInfo }: UpdateDialogPro
       if (await isRecordingActive()) {
         setIsDownloading(false);
         handleOpenChange(false);
-        toast.info('Update installed. Restart Meetily after the recording to use the new version.');
+        toast.info('Update installed. Restart Meetily-Own after the recording to use the new version.');
         return;
       }
 
