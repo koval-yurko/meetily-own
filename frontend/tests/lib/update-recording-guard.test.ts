@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
 
 let recording: boolean | Error = false;
+const calls: string[] = [];
 const invokeMock = mock(async (command: string) => {
+  calls.push(command);
+  if (command === 'prepare_for_update') return null;
   if (command !== 'is_recording') throw new Error(`unexpected command ${command}`);
   if (recording instanceof Error) throw recording;
   return recording;
@@ -16,12 +19,13 @@ mock.module('@tauri-apps/api/app', () => ({ getVersion: async () => '0.6.0' }));
 const { isRecordingActive, updateService, RECORDING_BLOCKS_UPDATE } = await import('../../src/services/updateService');
 
 function fakeUpdate() {
-  return { download: mock(async () => {}), install: mock(async () => {}) };
+  return { download: mock(async () => {}), install: mock(async () => { calls.push('install'); }) };
 }
 
 describe('update recording guard', () => {
   beforeEach(() => {
     recording = false;
+    calls.length = 0;
     relaunchMock.mockClear();
   });
 
@@ -42,6 +46,7 @@ describe('update recording guard', () => {
     await expect(updateService.downloadAndInstall(update as any)).rejects.toThrow(RECORDING_BLOCKS_UPDATE);
     expect(update.download).not.toHaveBeenCalled();
     expect(update.install).not.toHaveBeenCalled();
+    expect(calls).not.toContain('prepare_for_update');
     expect(relaunchMock).not.toHaveBeenCalled();
   });
 
@@ -50,6 +55,9 @@ describe('update recording guard', () => {
     await updateService.downloadAndInstall(update as any);
     expect(update.install).toHaveBeenCalled();
     expect(relaunchMock).toHaveBeenCalled();
+    // The backend sidecar stops before the installer replaces the bundle.
+    expect(calls.indexOf('prepare_for_update')).toBeGreaterThan(-1);
+    expect(calls.indexOf('prepare_for_update')).toBeLessThan(calls.indexOf('install'));
   });
 
   test('no restart when a recording starts during the download', async () => {

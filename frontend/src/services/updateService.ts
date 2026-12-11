@@ -125,6 +125,8 @@ export class UpdateService {
       }
 
       // Install and relaunch; a recording may have started during the download
+      // The installer replaces the app bundle, including the backend sidecar binary: stop the sidecar first.
+      await invoke('prepare_for_update');
       await update.install();
       if (await isRecordingActive()) {
         return;

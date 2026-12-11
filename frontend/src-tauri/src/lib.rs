@@ -39,6 +39,7 @@ pub(crate) use perf_trace;
 pub mod analytics;
 pub mod api;
 pub mod audio;
+pub mod backend_sidecar;
 pub mod config;
 pub mod console_utils;
 pub mod database;
@@ -595,6 +596,7 @@ pub fn run() {
             }
 
             log::info!("Starting application...");
+            backend_sidecar::start(_app.handle());
 
             #[cfg(target_os = "windows")]
             match _app.path().resolve(
@@ -730,6 +732,8 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            backend_sidecar::get_backend_url,
+            backend_sidecar::prepare_for_update,
             start_recording,
             stop_recording,
             is_recording,
@@ -973,6 +977,11 @@ pub fn run() {
                             }
                         } else {
                             log::warn!("AppState not available for database cleanup (likely first launch)");
+                        }
+
+                        if let Some(backend) = _app_handle.try_state::<backend_sidecar::BackendSidecarState>() {
+                            log::info!("Stopping backend sidecar...");
+                            backend.stop().await;
                         }
 
                         // Clean up sidecar

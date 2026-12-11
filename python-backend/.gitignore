@@ -1,0 +1,5 @@
+.venv/
+build/
+dist/
+__pycache__/
+src/meetily_backend/_build_version.py

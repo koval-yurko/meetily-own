@@ -662,6 +662,19 @@ jobs:
           echo "Copied llama-helper to frontend/src-tauri/binaries/llama-helper-${TARGET}"
           ls -la frontend/src-tauri/binaries/
 
+      - name: Setup uv (Python backend sidecar)
+        # Not astral-sh/setup-uv: the repo allows only listed actions (guard for the self-hosted runner).
+        if: contains(inputs.platform, 'macos')
+        run: command -v uv || brew install uv
+
+      - name: Build Python backend sidecar (macOS)
+        # PyInstaller signs every .so and .dylib it collects with the app's Developer ID; without it, macOS library validation refuses them.
+        if: contains(inputs.platform, 'macos')
+        env:
+          TARGET_TRIPLE: ${{ inputs.target }}
+          IDENTITY: ${{ inputs.sign-binaries && env.CERT_ID || '' }}
+        run: scripts/build-backend.sh "$IDENTITY"
+
       - name: Cache FFmpeg binary
         uses: actions/cache@v4
         with:
@@ -706,6 +719,24 @@ jobs:
           releaseName: ${{ inputs.release-id && runner.os != 'Linux' && format('v{0}', steps.get-version.outputs.version) || '' }}
           releaseId: ${{ runner.os != 'Linux' && inputs.release-id || '' }}
           args: ${{ inputs.build-args }} ${{ steps.build-features.outputs.features }} ${{ steps.windows-portability.outputs.args }} ${{ steps.linux-portability.outputs.args }}
+
+      - name: Smoke-test the bundled backend sidecar (macOS)
+        # Runs the binary from the signed bundle: a library with a wrong signature fails here, not on the user's Mac.
+        if: contains(inputs.platform, 'macos')
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN="target/${{ inputs.target }}/${{ steps.build-profile.outputs.profile }}/bundle/macos/Meetily-Own.app/Contents/MacOS/meetily-own-backend"
+          codesign --verify --strict --verbose=2 "$BIN"
+          PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+          MEETILY_BACKEND_TOKEN=smoke "$BIN" --port "$PORT" --parent-pid $$ &
+          PID=$!
+          for _ in $(seq 1 60); do
+            if curl -sf -H "Authorization: Bearer smoke" "http://127.0.0.1:$PORT/health"; then echo; kill "$PID"; exit 0; fi
+            sleep 0.5
+          done
+          kill "$PID" || true
+          echo "Backend sidecar did not answer /health"; exit 1
 
       - name: Upload artifacts (macOS)
         if: inputs.upload-artifacts && contains(inputs.platform, 'macos')

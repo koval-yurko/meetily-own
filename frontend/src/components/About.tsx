@@ -5,6 +5,7 @@ import Image from 'next/image';
 import AnalyticsConsentSwitch from "./AnalyticsConsentSwitch";
 import { UpdateDialog } from "./UpdateDialog";
 import { updateService, UpdateInfo } from '@/services/updateService';
+import { getBackendHealth } from '@/services/backendService';
 import { Button } from './ui/button';
 import { Loader2, CheckCircle2 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -12,6 +13,7 @@ import { toast } from 'sonner';
 
 export function About() {
     const [currentVersion, setCurrentVersion] = useState<string>('0.5.0');
+    const [backendVersion, setBackendVersion] = useState<string>('starting');
     const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
     const [isChecking, setIsChecking] = useState(false);
     const [showUpdateDialog, setShowUpdateDialog] = useState(false);
@@ -19,6 +21,12 @@ export function About() {
     useEffect(() => {
         // Get current version on mount
         getVersion().then(setCurrentVersion).catch(console.error);
+        getBackendHealth()
+            .then((health) => setBackendVersion(`v${health.version}`))
+            .catch((error) => {
+                console.error('Backend health check failed:', error);
+                setBackendVersion('not running');
+            });
     }, []);
 
     const handleContactClick = async () => {
@@ -62,6 +70,7 @@ export function About() {
                 </div>
                 {/* <h1 className="text-xl font-bold text-gray-900">Meetily</h1> */}
                 <span className="text-sm text-gray-500"> v{currentVersion}</span>
+                <p className="text-xs text-gray-400" data-testid="backend-version">Backend: {backendVersion}</p>
                 <p className="text-medium text-gray-600 mt-1">
                     Real-time notes and summaries that never leave your machine.
                 </p>

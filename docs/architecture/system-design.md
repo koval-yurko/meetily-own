@@ -70,7 +70,7 @@ The STT client talks to the external STT service over WebSocket (live) and HTTPS
 | --- | --- | --- |
 | WebView UI | Next.js + React (no change in stack) | Screens. Recording control through Rust; data and summaries through Python HTTP |
 | Rust shell | Tauri 2, smaller `frontend/src-tauri` | Window, tray, updater, permissions, audio capture, mix, VAD, recording save, sidecar lifecycle |
-| Python sidecar (new) | FastAPI + uvicorn, frozen with PyInstaller as `meetily-backend-<target-triple>` | Database, clients for the external STT and LLM services, summaries, provider settings, search. No ML libraries, no GPU |
+| Python sidecar (new) | FastAPI + uvicorn, frozen with PyInstaller as `meetily-own-backend-<target-triple>` | Database, clients for the external STT and LLM services, summaries, provider settings, search. No ML libraries, no GPU |
 | `ffmpeg` | Same command-line binary (no change) | Same jobs for Rust; Python also runs it for import and re-transcription |
 | SQLite | Same `meeting_minutes.db` file and schema | Owned by Python after the move |
 | External STT and LLM services | Outside the app (cloud or self-hosted) | Speech-to-text and summaries. Base URL, model name and API key per service in Settings |
@@ -88,7 +88,7 @@ There are no model files and no GPU libraries in the target. `llama-helper`, Whi
 | Audio → transcription | In-process Rust channel | WebSocket Rust → Python (speech chunks 16 kHz mono f32), then Python → external streaming STT over WebSocket |
 | Import and re-transcription | In-process Rust | Python → external OpenAI-compatible `POST /v1/audio/transcriptions` (batch) |
 | Summaries | Rust → cloud API, Ollama or `llama-helper` | Python → external LLM API |
-| App → helper process | `llama-helper`: stdin/stdout JSON | Python sidecar: process start with `--port --token --parent-pid --data-dir --ffmpeg-path` |
+| App → helper process | `llama-helper`: stdin/stdout JSON | Python sidecar: process start with `--port --parent-pid --data-dir --ffmpeg-path`; the token is in the env var `MEETILY_BACKEND_TOKEN` (`ps` shows arguments to every user) |
 
 Keeping `transcript-update` as a Tauri event means the recording screen does not change.
 
@@ -99,7 +99,7 @@ The Python sidecar is itself a bundled binary. It replaces `llama-helper`. `ffmp
 | Binary | Current | Target | Why |
 | --- | --- | --- | --- |
 | `llama-helper` | Yes | Removed | No local LLM: summaries use the external LLM service |
-| `meetily-backend-<target-triple>` | No | Yes (new) | All logic in Python; no ML libraries, so it stays small |
+| `meetily-own-backend-<target-triple>` | No | Yes (new) | All logic in Python; no ML libraries, so it stays small |
 | `ffmpeg` | Yes | Yes | Rust needs it to save the recording |
 
 Why `ffmpeg` does not go inside the Python sidecar:
@@ -285,7 +285,7 @@ sequenceDiagram
     participant UI as WebView UI
 
     R->>R: pick free port, make random token
-    R->>P: spawn meetily-backend --port --token --parent-pid --data-dir --ffmpeg-path
+    R->>P: spawn meetily-own-backend --port --parent-pid --data-dir --ffmpeg-path (env MEETILY_BACKEND_TOKEN)
     loop until healthy or timeout
         R->>P: GET /health
     end
@@ -368,7 +368,7 @@ sequenceDiagram
 | Live transcript event | `transcript-update` | `transcript-update` | None |
 | `ffmpeg` | Used by Rust: recording save (`incremental_saver.rs`, `encode.rs`) and file import (`decoder.rs`) | Same binary. Rust uses it for recording save; Python gets its path (`--ffmpeg-path`) for import and re-transcription | Shared, not moved |
 | Processes at run time | Tauri + `llama-helper` (when used) + `ffmpeg` (short runs, one for each job) | Tauri + Python sidecar + `ffmpeg` (short runs, one for each job) | Python sidecar always runs |
-| Packaging | Rust build + 2 bundled binaries (`llama-helper`, `ffmpeg`) | Rust build + 2 bundled binaries (`meetily-backend-<target-triple>`, `ffmpeg`) | Second build chain (PyInstaller) |
+| Packaging | Rust build + 2 bundled binaries (`llama-helper`, `ffmpeg`) | Rust build + 2 bundled binaries (`meetily-own-backend-<target-triple>`, `ffmpeg`) | Second build chain (PyInstaller) |
 | Local API security | No network port | 127.0.0.1 only, random port, token, strict CORS | New attack surface to protect |
 | Update source and release | Upstream endpoint and key; manual release, kept as a draft | Fork endpoint and key; each commit to `master` publishes a signed version | Changes (see [section 8](#8-updates-and-release-pipeline)) |
 
@@ -455,7 +455,7 @@ The UI and the updater plugin do not change for this. The app already checks `la
 
 ### 8.4 Updates with the Python sidecar
 
-The Python sidecar (`meetily-backend-<target-triple>`) and `ffmpeg` are in `bundle.externalBin`. They are inside the app bundle, so 1 update replaces the Rust shell, the sidecar and `ffmpeg` together. The sidecar does not need its own updater.
+The Python sidecar (`meetily-own-backend-<target-triple>`) and `ffmpeg` are in `bundle.externalBin`. They are inside the app bundle, so 1 update replaces the Rust shell, the sidecar and `ffmpeg` together. The sidecar does not need its own updater.
 
 Rules for the target design:
 
