@@ -224,6 +224,24 @@ pub async fn get_backend_url(state: State<'_, BackendSidecarState>) -> Result<Ba
     state.url(HEALTH_TIMEOUT).await
 }
 
+/// Runs the schema migrations in the backend (it owns the schema) and waits for them.
+pub async fn migrate_database(app: &AppHandle) -> Result<(), String> {
+    let sidecar = app
+        .try_state::<BackendSidecarState>()
+        .ok_or("The backend is not set up.")?;
+    let backend = sidecar.url(HEALTH_TIMEOUT).await?;
+    let response = reqwest::Client::new()
+        .post(format!("{}/database/migrate", backend.url))
+        .bearer_auth(&backend.token)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !response.status().is_success() {
+        return Err(format!("HTTP {}", response.status()));
+    }
+    Ok(())
+}
+
 /// Stops the backend before the updater replaces the app bundle. The new version starts it again.
 #[tauri::command]
 pub async fn prepare_for_update(state: State<'_, BackendSidecarState>) -> Result<(), String> {

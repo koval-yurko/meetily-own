@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from 'b
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import type { MeetingMetadata, PaginatedTranscriptsResponse } from '../../src/types';
 
-const originalCore = { ...await import('@tauri-apps/api/core') };
+const originalBackend = { ...await import('../../src/services/backendService') };
 type Request = {
   command: string;
   args: Record<string, unknown>;
@@ -10,12 +10,14 @@ type Request = {
   reject: (reason: unknown) => void;
 };
 const requests: Request[] = [];
-const invoke = mock((command: string, args: Record<string, unknown>) => new Promise((resolve, reject) => {
-  requests.push({ command, args, resolve, reject });
+// command: 'metadata' or 'transcripts', from GET /meetings/<id>/<command>
+const backendFetch = mock((path: string) => new Promise((resolve, reject) => {
+  const [, meetingId, command] = path.match(/^\/meetings\/([^/]+)\/(metadata|transcripts)/)!;
+  requests.push({ command, args: { meetingId: decodeURIComponent(meetingId) }, resolve, reject });
 }));
-mock.module('@tauri-apps/api/core', () => ({ ...originalCore, invoke }));
+mock.module('../../src/services/backendService', () => ({ ...originalBackend, backendFetch }));
 const { usePaginatedTranscripts } = await import('../../src/hooks/usePaginatedTranscripts');
-afterAll(() => mock.module('@tauri-apps/api/core', () => originalCore));
+afterAll(() => mock.module('../../src/services/backendService', () => originalBackend));
 
 let state: ReturnType<typeof usePaginatedTranscripts>;
 let renderer: ReactTestRenderer | undefined;
@@ -25,8 +27,8 @@ function View({ meetingId }: { meetingId: string | null }) {
 }
 beforeEach(() => {
   requests.length = 0;
-  invoke.mockClear();
-  mock.module('@tauri-apps/api/core', () => ({ ...originalCore, invoke }));
+  backendFetch.mockClear();
+  mock.module('../../src/services/backendService', () => ({ ...originalBackend, backendFetch }));
 });
 afterEach(async () => {
   if (renderer) await act(async () => renderer!.unmount());
@@ -39,7 +41,7 @@ async function show(meetingId: string | null) {
   });
 }
 function request(command: 'metadata' | 'transcripts', meetingId: string, index = 0) {
-  const result = requests.filter(r => r.command === `api_get_meeting_${command}` && r.args.meetingId === meetingId)[index];
+  const result = requests.filter(r => r.command === command && r.args.meetingId === meetingId)[index];
   expect(result).toBeDefined();
   return result;
 }
@@ -66,7 +68,7 @@ describe('paginated transcript request ownership', () => {
     expect(state.metadata?.id).toBe('B');
     expect(state.transcripts[0].text).toBe('B');
     expect(state.isLoading).toBe(false);
-    expect(requests.filter(r => r.command === 'api_get_meeting_transcripts' && r.args.meetingId === 'A')).toHaveLength(0);
+    expect(requests.filter(r => r.command === 'transcripts' && r.args.meetingId === 'A')).toHaveLength(0);
   });
 
   test('late A transcripts cannot replace B or finish its loading state', async () => {
@@ -94,7 +96,7 @@ describe('paginated transcript request ownership', () => {
     expect(state.metadata?.title).toBe('Current A');
     expect(state.transcripts[0].text).toBe('Current A');
     expect(state.isLoading).toBe(false);
-    expect(requests.filter(r => r.command === 'api_get_meeting_transcripts' && r.args.meetingId === 'A')).toHaveLength(1);
+    expect(requests.filter(r => r.command === 'transcripts' && r.args.meetingId === 'A')).toHaveLength(1);
   });
 
   test('a stale failure cannot add an error or clear current loading', async () => {

@@ -111,8 +111,9 @@ cmd_wait_for() {
   echo "found '$text'"
 }
 
-cmd_type() { osa "tell application \"System Events\" to tell process \"$PROC\" to (set frontmost to true) & (keystroke \"$1\")"; }
-cmd_key() { osa "tell application \"System Events\" to tell process \"$PROC\" to (set frontmost to true) & (key code $1)"; }
+# 2 statements: AppleScript does not accept "(set ...) & (keystroke ...)".
+cmd_type() { osa "tell application \"System Events\" to tell process \"$PROC\" to set frontmost to true" && osa "tell application \"System Events\" to keystroke \"$1\""; }
+cmd_key() { osa "tell application \"System Events\" to tell process \"$PROC\" to set frontmost to true" && osa "tell application \"System Events\" to key code $1"; }
 
 # shot <name>: screenshot of the app window + AX tree, saved under the evidence dir
 cmd_shot() {

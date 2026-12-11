@@ -7,6 +7,7 @@
 
 import { invoke } from '@tauri-apps/api/core';
 import { Transcript } from '@/types';
+import { backendFetch, jsonBody } from '@/services/backendService';
 
 export interface SaveMeetingRequest {
   meetingTitle: string;
@@ -41,11 +42,7 @@ export class StorageService {
     transcripts: Transcript[],
     folderPath: string | null
   ): Promise<SaveMeetingResponse> {
-    return invoke<SaveMeetingResponse>('api_save_transcript', {
-      meetingTitle,
-      transcripts,
-      folderPath,
-    });
+    return backendFetch<SaveMeetingResponse>('/meetings', jsonBody('POST', { meeting_title: meetingTitle, transcripts, folder_path: folderPath }));
   }
 
   /**
@@ -54,7 +51,7 @@ export class StorageService {
    * @returns Promise with meeting details
    */
   async getMeeting(meetingId: string): Promise<Meeting> {
-    return invoke<Meeting>('api_get_meeting', { meetingId });
+    return backendFetch<Meeting>(`/meetings/${encodeURIComponent(meetingId)}`);
   }
 
   /**
@@ -62,7 +59,7 @@ export class StorageService {
    * @returns Promise with array of meetings
    */
   async getMeetings(): Promise<Meeting[]> {
-    return invoke<Meeting[]>('api_get_meetings');
+    return backendFetch<Meeting[]>('/meetings');
   }
 }
 

@@ -10,6 +10,7 @@ import { LoaderIcon } from "lucide-react";
 import { useConfig } from "@/contexts/ConfigContext";
 import { usePaginatedTranscripts } from "@/hooks/usePaginatedTranscripts";
 import { parseSummaryContent } from "@/lib/summary-content";
+import { backendFetch, jsonBody } from '@/services/backendService';
 
 interface MeetingDetailsResponse {
   id: string;
@@ -83,7 +84,7 @@ function MeetingDetailsContent() {
 
     try {
       // Check what's currently in database
-      const currentConfig = await invoke('api_get_model_config') as any;
+      const currentConfig = await backendFetch('/settings/model') as any;
 
       // If DB already has a model, use it (never override!)
       if (currentConfig && currentConfig.model) {
@@ -99,13 +100,13 @@ function MeetingDetailsContent() {
       if (hasGemma) {
         console.log('💾 DB empty, using gemma3:1b as initial default');
 
-        await invoke('api_save_model_config', {
+        await backendFetch('/settings/model', jsonBody('PUT', {
           provider: 'ollama',
           model: 'gemma3:1b',
           whisperModel: 'large-v3',
           apiKey: null,
           ollamaEndpoint: null,
-        });
+        }));
 
         setShouldAutoGenerate(true);
       } else {

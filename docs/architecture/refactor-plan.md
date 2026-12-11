@@ -226,6 +226,32 @@ Done when:
 - Create, rename, delete, search and export work through Python.
 - `grep` finds no frontend call to a removed `api_*` command.
 
+Status 2026-12-11 (branch `kanban/phase-2-database-and-meetings-api-in-the-5e9258`): steps 1-4 done, step 5 in part.
+
+- The file is `<data-dir>/meeting_minutes.sqlite`; `meeting_minutes.db` is only the legacy import name (Rust copies it). The migrations moved from `frontend/src-tauri/migrations/` to `python-backend/src/meetily_backend/migrations/`. Python applies them in 1 transaction and writes the sqlx history table `_sqlx_migrations` with the same version, description and SHA-384 checksum. It refuses a changed or dirty migration, as sqlx does. Rust no longer runs migrations.
+- Python never creates the database file, because Rust detects the first launch from its absence. Python migrates at start when the file exists. After Rust creates or imports the file in onboarding, it calls `POST /database/migrate` and waits, before it writes the default settings.
+- Routes (bearer token, `127.0.0.1`): `GET/POST /meetings`, `GET/PATCH/DELETE /meetings/{id}`, `GET /meetings/{id}/metadata`, `GET /meetings/{id}/transcripts?limit&offset`, `GET /meetings/{id}/export` (Markdown), `GET /search?q=`, `GET/PUT /settings/model`, `GET /settings/api-key/{provider}`, `GET/PUT /settings/transcript`, `GET /settings/transcript/api-key/{provider}`, `GET/PUT /settings/custom-openai`. The JSON shapes are those of the old commands, so the UI types did not change.
+- Frontend: `backendFetch()` in `backendService.ts` calls the sidecar; on a 401 or a network error it asks `get_backend_url` again once (the sidecar restarts with a new port and token). All callers of the 16 moved commands use it. "Copy transcript" now uses the export route. Removed Rust commands: `api_get_meetings`, `api_search_transcripts`, `api_get_meeting`, `api_get_meeting_metadata`, `api_get_meeting_transcripts`, `api_save_meeting_title`, `api_save_transcript`, `api_delete_meeting`, `api_get_model_config`, `api_save_model_config`, `api_get_api_key`, `api_get_transcript_config`, `api_save_transcript_config`, `api_get_transcript_api_key`, `api_get_custom_openai_config`, `api_save_custom_openai_config` (and the unregistered `api_delete_api_key`), with `repositories/transcript.rs` and the unused meeting and settings queries.
+- `database/` stays: Rust still uses it for the summaries (Phase 3), audio import and retranscription (Phase 4), `open_meeting_folder`, and the default settings in onboarding. `api_get_model_config` and `api_get_transcript_config` stay as internal Rust reads (no longer Tauri commands) for the recording and transcription code. So rule 4 is not complete yet: Rust still writes `meetings` (summary rename, import), `transcripts` (import, retranscription) and `settings` (onboarding defaults). Phases 3 and 4 move these writes.
+- Not moved: `api_test_custom_openai_connection` (an LLM call, Phase 3). A model change no longer stops the built-in `llama-helper` at once (the old Rust command did); Phase 3 removes `llama-helper`.
+- `grep` check: every `api_*` string in `frontend/src` and `frontend/tests` is a registered command, except `api_get_auto_generate_setting`, which was already commented out in `lib.rs` before this phase.
+
+Verified 2026-12-11 on the dev Mac (macOS 26.6.1, Apple Silicon):
+
+- Tests: `uv run pytest` 17 passed, `cargo test` 304 passed, `bun test --isolate ./tests` 75 passed. The Python tests include a database at the 2nd migration with an old-format meeting (it opens, gets the other 8 migrations, and the meeting shows) and the checksum of the 1st migration as sqlx wrote it into a real database.
+- A copy of the owner's database from the previous version (10 migrations applied by sqlx, 2 meetings) opened through the Python API with no change, and both meetings showed.
+- In the dev app ([verify-meetily meetings](../../.claude/skills/verify-meetily/features/meetings.md)): the 2 old meetings showed; a synthetic recording created a meeting with 2 segments through `POST /meetings`; search found it; "Copy transcript" returned the Markdown export; rename and delete changed the row (checked in SQLite); Settings loaded.
+- The signed release build showed the same meetings and stopped its sidecar on quit.
+
+Measured with a local release build signed with the Developer ID (no notarization, no updater artifacts), as in Phase 1:
+
+| Item | Phase 2 | Phase 1 |
+| --- | --- | --- |
+| DMG | 61.1 MiB (64.1 MB) | 61.3 MiB (64.3 MB) |
+| `Meetily-Own.app` on disk | 138 MB; `meetily-own-backend` is 15.6 MiB | 138 MB; 16 MB |
+| App start to healthy sidecar | 0.72 s (3 runs: 0.724, 0.725, 0.726 s); the database check at start is in this time | 0.72 s |
+| App quit (AppleScript `quit`, 3 runs) | No `meetily-own-backend` process stays | Same |
+
 ---
 
 ## Phase 3: summaries and LLM providers

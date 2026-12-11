@@ -30,9 +30,8 @@ impl DatabaseManager {
             }
         }
 
+        // No migrations here: the Python backend owns the schema (python-backend/src/meetily_backend/migrations).
         let pool = SqlitePool::connect(tauri_db_path).await?;
-
-        sqlx::migrate!("./migrations").run(&pool).await?;
 
         Ok(DatabaseManager { pool })
     }
@@ -69,8 +68,10 @@ impl DatabaseManager {
         log::info!("Tauri DB path: {}", tauri_db_path);
         log::info!("Legacy backend DB path: {}", backend_db_path);
 
+        let fresh = !Path::new(&tauri_db_path).exists();
+
         // Try to open database with defensive WAL handling
-        match Self::new(&tauri_db_path, &backend_db_path).await {
+        let result = match Self::new(&tauri_db_path, &backend_db_path).await {
             Ok(db_manager) => {
                 log::info!("Database opened successfully");
                 Ok(db_manager)
@@ -114,7 +115,16 @@ impl DatabaseManager {
                     Err(e)
                 }
             }
+        };
+
+        // A new or imported file gets its schema from the backend before Rust writes the default settings.
+        // An existing file is migrated by the backend when it starts.
+        if fresh && result.is_ok() {
+            if let Err(e) = crate::backend_sidecar::migrate_database(app_handle).await {
+                log::error!("Database migration through the backend failed: {}", e);
+            }
         }
+        result
     }
 
     /// Check if this is the first launch (sqlite database doesn't exist yet)

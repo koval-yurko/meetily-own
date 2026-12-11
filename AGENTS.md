@@ -49,7 +49,7 @@ See [build and platform setup](docs/BUILDING.md), [development commands and debu
 | Area | Start here |
 | --- | --- |
 | Tauri entry point and command registration | [lib.rs](frontend/src-tauri/src/lib.rs) |
-| Meeting persistence | [database/](frontend/src-tauri/src/database/) |
+| Meeting persistence | Python sidecar: [db.py](python-backend/src/meetily_backend/db.py) (schema migrations), [meetings.py](python-backend/src/meetily_backend/meetings.py), [settings.py](python-backend/src/meetily_backend/settings.py); Rust [database/](frontend/src-tauri/src/database/) still serves summaries, import and retranscription |
 | Recording commands and lifecycle | [recording_commands.rs](frontend/src-tauri/src/audio/recording_commands.rs), [recording_manager.rs](frontend/src-tauri/src/audio/recording_manager.rs) |
 | Device discovery and platform configuration | [devices/](frontend/src-tauri/src/audio/devices/) |
 | Audio permissions | [permissions.rs](frontend/src-tauri/src/audio/permissions.rs) |

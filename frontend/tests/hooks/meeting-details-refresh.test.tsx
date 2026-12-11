@@ -9,6 +9,7 @@ const originalPreferences = { ...await import('../../src/lib/summary-language-pr
 const originalToast = { ...await import('sonner') };
 const originalNavigation = { ...await import('next/navigation') };
 const originalConfig = { ...await import('../../src/contexts/ConfigContext') };
+const originalBackend = { ...await import('../../src/services/backendService') };
 afterAll(() => {
   mock.module('@tauri-apps/api/core', () => originalCore);
   mock.module('../../src/lib/analytics', () => originalAnalytics);
@@ -16,6 +17,7 @@ afterAll(() => {
   mock.module('sonner', () => originalToast);
   mock.module('next/navigation', () => originalNavigation);
   mock.module('../../src/contexts/ConfigContext', () => originalConfig);
+  mock.module('../../src/services/backendService', () => originalBackend);
 });
 
 let selectedMeeting = 'meeting-a';
@@ -44,16 +46,22 @@ const transcriptPage = {
 };
 let savedSummary: SummaryProcessResponse;
 const invoke = mock(async (command: string, args?: Record<string, unknown>): Promise<unknown> => {
-  if (command === 'api_get_meetings') return [];
   if (command === 'doodle_sync') return null;
   if (command === 'api_get_summary') return { ...savedSummary, meeting_id: args!.meetingId };
-  if (command === 'api_get_meeting_metadata') return readMetadata(args!.meetingId as string);
-  if (command === 'api_get_meeting_transcripts') return readTranscripts(args!.meetingId as string);
   if (command === 'api_process_transcript') return { process_id: 'attempt-b' };
   if (command === 'api_cancel_summary') return { cancelled: true };
   throw new Error(`Unexpected command: ${command}`);
 });
 mock.module('@tauri-apps/api/core', () => ({ ...originalCore, invoke }));
+const backendFetch = mock(async (path: string): Promise<unknown> => {
+  if (path === '/meetings') return [];
+  const meeting = path.match(/^\/meetings\/([^/]+)\/(metadata|transcripts)/);
+  if (meeting?.[2] === 'metadata') return readMetadata(decodeURIComponent(meeting[1]));
+  if (meeting?.[2] === 'transcripts') return readTranscripts(decodeURIComponent(meeting[1]));
+  throw new Error(`Unexpected path: ${path}`);
+});
+mock.module('../../src/services/backendService', () => ({ ...originalBackend, backendFetch }));
+
 const { SidebarProvider } = await import('../../src/components/Sidebar/SidebarProvider');
 const { useSummaryGeneration } = await import('../../src/hooks/meeting-details/useSummaryGeneration');
 const { useMeetingData } = await import('../../src/hooks/meeting-details/useMeetingData');

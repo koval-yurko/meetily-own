@@ -11,13 +11,13 @@ const originals = await Promise.all([
   'next/navigation',
   '../../src/contexts/RecordingStateContext',
   '../../src/lib/analytics',
+  '../../src/services/backendService',
 ].map(async path => [path, { ...await import(path) }] as const));
 afterAll(() => { for (const [path, exports] of originals) mock.module(path, () => exports); });
 
 let readDoodle = async (): Promise<string | null> => '/tmp/doodle.png';
 const invoke = mock(async (command: string) => {
   if (command === 'doodle_sync') return readDoodle();
-  if (command === 'api_get_meetings') return [];
   throw new Error(`Unexpected command: ${command}`);
 });
 mock.module('@tauri-apps/api/core', () => ({
@@ -37,6 +37,7 @@ mock.module('../../src/contexts/RecordingStateContext', () => ({
   useRecordingState: () => ({ isRecording: false }),
 }));
 mock.module('../../src/lib/analytics', () => ({ default: { trackBackendConnection() {} } }));
+mock.module('../../src/services/backendService', () => ({ backendFetch: async () => [] })); // the meetings list
 const { default: Logo } = await import('../../src/components/Logo');
 const { SidebarProvider, useSidebar } = await import('../../src/components/Sidebar/SidebarProvider');
 
