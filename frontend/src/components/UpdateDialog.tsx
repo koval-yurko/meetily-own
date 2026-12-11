@@ -9,7 +9,7 @@ import {
   DialogTitle,
 } from './ui/dialog';
 import { Button } from './ui/button';
-import { updateService, UpdateInfo, UpdateProgress, isRecordingActive, RECORDING_BLOCKS_UPDATE } from '@/services/updateService';
+import { updateService, UpdateInfo, UpdateProgress, isRecordingActive, installDownloadedUpdate, RECORDING_BLOCKS_UPDATE } from '@/services/updateService';
 import { check, Update } from '@tauri-apps/plugin-updater';
 import { relaunch } from '@tauri-apps/plugin-process';
 import { toast } from 'sonner';
@@ -92,7 +92,7 @@ export function UpdateDialog({ open, onOpenChange, updateInfo }: UpdateDialogPro
       let contentLength = 0;
 
       // Use the official Tauri updater API with progress callbacks
-      await updateToUse.downloadAndInstall((event) => {
+      await updateToUse.download((event) => {
         switch (event.event) {
           case 'Started':
             contentLength = event.data.contentLength || 0;
@@ -128,10 +128,12 @@ export function UpdateDialog({ open, onOpenChange, updateInfo }: UpdateDialogPro
         }
       });
 
+      // Stops the backend sidecar, then installs (not download-and-install in 1 step: the sidecar binary is in the bundle).
+      const restartNow = await installDownloadedUpdate(updateToUse);
       console.log('[UpdateDialog] Update installed successfully');
 
       // A recording may have started during the download: keep it running and restart later.
-      if (await isRecordingActive()) {
+      if (!restartNow) {
         setIsDownloading(false);
         handleOpenChange(false);
         toast.info('Update installed. Restart Meetily-Own after the recording to use the new version.');

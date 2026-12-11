@@ -25,6 +25,21 @@ export async function isRecordingActive(): Promise<boolean> {
   }
 }
 
+/**
+ * Installs a downloaded update. Returns true when the app can restart now.
+ * A recording may have started during the download: then the update installs, but the app does not restart.
+ */
+export async function installDownloadedUpdate(update: Update): Promise<boolean> {
+  const recording = await isRecordingActive();
+  // The installer replaces the app bundle, including the backend sidecar binary: stop the sidecar first.
+  // shortcut: during a recording the sidecar keeps running while its binary is replaced; revisit when recording uses the sidecar (Phase 4).
+  if (!recording) {
+    await invoke('prepare_for_update');
+  }
+  await update.install();
+  return !recording;
+}
+
 export interface UpdateInfo {
   available: boolean;
   currentVersion: string;
@@ -124,14 +139,9 @@ export class UpdateService {
         onProgress({ downloaded: 100, total: 100, percentage: 100 });
       }
 
-      // Install and relaunch; a recording may have started during the download
-      // The installer replaces the app bundle, including the backend sidecar binary: stop the sidecar first.
-      await invoke('prepare_for_update');
-      await update.install();
-      if (await isRecordingActive()) {
-        return;
+      if (await installDownloadedUpdate(update)) {
+        await relaunch();
       }
-      await relaunch();
     } catch (error) {
       console.error('Failed to download/install update:', error);
       throw error;

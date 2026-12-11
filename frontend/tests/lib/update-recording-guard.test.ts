@@ -16,7 +16,7 @@ mock.module('@tauri-apps/plugin-process', () => ({ relaunch: relaunchMock }));
 mock.module('@tauri-apps/plugin-updater', () => ({ check: async () => null }));
 mock.module('@tauri-apps/api/app', () => ({ getVersion: async () => '0.6.0' }));
 
-const { isRecordingActive, updateService, RECORDING_BLOCKS_UPDATE } = await import('../../src/services/updateService');
+const { isRecordingActive, installDownloadedUpdate, updateService, RECORDING_BLOCKS_UPDATE } = await import('../../src/services/updateService');
 
 function fakeUpdate() {
   return { download: mock(async () => {}), install: mock(async () => { calls.push('install'); }) };
@@ -68,5 +68,14 @@ describe('update recording guard', () => {
     await updateService.downloadAndInstall(update as any);
     expect(update.install).toHaveBeenCalled();
     expect(relaunchMock).not.toHaveBeenCalled();
+    // The sidecar keeps running while a recording runs.
+    expect(calls).not.toContain('prepare_for_update');
+  });
+
+  test('installDownloadedUpdate (used by UpdateDialog) stops the sidecar before the install', async () => {
+    const update = fakeUpdate();
+    expect(await installDownloadedUpdate(update as any)).toBe(true);
+    expect(calls.indexOf('prepare_for_update')).toBeLessThan(calls.indexOf('install'));
+    expect(calls.indexOf('prepare_for_update')).toBeGreaterThan(-1);
   });
 });

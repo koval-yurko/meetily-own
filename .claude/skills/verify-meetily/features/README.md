@@ -4,7 +4,7 @@ This map is the source for verifying Meetily's user-facing behavior. Read this i
 
 ## Baseline preconditions
 
-- Launch with `control-meetily launch` from the repo root. Require `ready:` and an all-`ok` `control-meetily doctor`.
+- Launch the dev build with `control-meetily launch` from the repo root. Require `ready:` and an all-`ok` `control-meetily doctor`. To test a published release instead, use `install-release` and `open-installed` ([release-update.md](./release-update.md)).
 - A first-run baseline is `control-meetily reset-data` before `launch`. It moves the data dir aside and never deletes it.
 - No models are installed on this machine, by decision. In the current app, completing onboarding needs a model download, so every feature after onboarding is blocked until refactor Phase 3 (external LLM) and Phase 4 (external STT) replace the download step. Do not press "Let's Go".
 - Recording also needs Microphone and System Audio permission for the dev binary `target/debug/meetily`.
@@ -37,5 +37,6 @@ Each feature file has an H1 title, 1 paragraph, then exactly these H2 sections: 
 | Meetings list and details | [meetings.md](./meetings.md) | Blocked: needs a recorded or imported meeting |
 | Generate a summary | [summary.md](./summary.md) | Blocked: needs Phase 3 (external LLM) |
 | Settings | [settings.md](./settings.md) | Blocked: needs onboarding completed |
+| Install a release and update it | [release-update.md](./release-update.md) | `release-install`, `release-sidecar`, `release-permissions`, `release-sidecar-stop` proven 2026-12-11 with v0.6.13 |
 
 Not mapped yet: "Import Audio" (sidebar, beta flag `importAndRetranscribe`, default on). Its file picker is a native macOS dialog outside the app window. The tray menu and the Notes page (`/notes`) are not mapped either.

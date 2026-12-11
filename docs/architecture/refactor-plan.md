@@ -202,7 +202,9 @@ UI check 2026-12-11: in the bundled release build, Settings → About shows "Bac
 
 CI check 2026-12-11: Build Test run 48744580152 (GitHub-hosted macOS, Developer ID) built and signed the sidecar, built the app, and the bundled sidecar passed `codesign --verify` and answered `/health`. The repo allows only listed actions, so the workflows install `uv` with Homebrew (macOS) and `pipx` (Ubuntu), not with `astral-sh/setup-uv`.
 
-Open: the update test. The update test needs 2 published releases that both contain the sidecar: install release N, publish N+1, install the update while the sidecar runs, then start a recording and check that macOS does not ask for Microphone or Screen Recording again. The signature keeps the same team (4FWU8YBV4X) and bundle ID, so macOS should keep the permissions.
+Update test 2026-12-11 (installed releases, recipe in [verify-meetily](../../.claude/skills/verify-meetily/features/release-update.md)): v0.6.13 was installed from its DMG into `/Applications` and showed "Backend: v0.6.13". The first recording asked once for System Audio (Microphone was granted before); the owner allowed it. With the sidecar running, About → "Check for Updates" installed v0.6.14 and restarted the app. The old app and both old backend processes stopped, and the new app showed "Backend: v0.6.14". A recording after the update started with no macOS permission dialog. Quit and `kill -9` of the installed app left no backend process. The DMG of v0.6.13 is 64.3 MB (61.3 MB in the local build above).
+
+Found in the update test: `UpdateDialog.tsx` called `downloadAndInstall` directly, so `prepare_for_update` did not run; the old app stopped its sidecar only in its exit handler, after the installer had replaced the bundle. Fixed: the dialog and `updateService` both use `installDownloadedUpdate`, which stops the sidecar before `install()` (not during a recording). This fix is proven by unit tests only; the next update between 2 releases that contain it shows it in the log ("Stopping the backend sidecar for an update").
 
 ---
 

@@ -1,6 +1,6 @@
 #!/bin/bash
-# control-meetily: launch, inspect, drive and stop the Meetily Tauri dev app on macOS
-# for verification. Drives the real window through System Events (Accessibility).
+# control-meetily: launch, inspect, drive and stop the Meetily-Own Tauri dev app on macOS
+# for verification, or install a published release into /Applications and drive that. Drives the real window through System Events (Accessibility).
 # Usage: control-meetily <command> [args]   (run `control-meetily help`)
 set -u
 
@@ -15,6 +15,9 @@ DB="$DATA_DIR/meeting_minutes.sqlite"   # database/manager.rs; meeting_minutes.d
 PROC="meetily-own"                     # cargo package name = process name in System Events
 DEV_PORT=3118                      # Next.js dev server (tauri.conf.json devUrl)
 PNPM_VERSION="11.22.0"              # AGENTS.md pin
+GH_REPO="koval-yurko/meetily-own"
+APP="/Applications/Meetily-Own.app"
+BUNDLE_ID="work.kovalchuk.yurii.meetily-own-preview"
 
 mkdir -p "$STATE" "$EVIDENCE"
 
@@ -150,6 +153,64 @@ cmd_reset_data() {
   mv "$DATA_DIR" "$dst" && echo "moved $DATA_DIR -> $dst"
 }
 
+# install-release [tag]: install a published release (default: latest) into /Applications from its DMG.
+# An existing app is moved to $RUN_ROOT/app-backup-*, never deleted.
+cmd_install_release() {
+  [ -n "$(app_pid)" ] && die "a '$PROC' process is running; quit it first (control-meetily quit)"
+  local tag="${1:-$(gh release view --repo "$GH_REPO" --json tagName -q .tagName)}" dl mnt
+  dl=$(mktemp -d "$RUN_ROOT/dl.XXXX")
+  gh release download "$tag" --repo "$GH_REPO" --pattern '*.dmg' --dir "$dl" || die "download of $tag failed"
+  mnt=$(hdiutil attach -nobrowse -readonly "$dl"/*.dmg | awk -F'\t' '/\/Volumes\//{print $NF}')
+  [ -d "$mnt/Meetily-Own.app" ] || die "no Meetily-Own.app in the DMG"
+  [ -e "$APP" ] && mv "$APP" "$RUN_ROOT/app-backup-$(date +%Y%m%d-%H%M%S).app"
+  ditto "$mnt/Meetily-Own.app" "$APP"; hdiutil detach -quiet "$mnt"
+  codesign --verify --deep --strict "$APP" || die "signature check failed for $APP"
+  echo "installed $tag: version $(defaults read "$APP/Contents/Info.plist" CFBundleShortVersionString), $(codesign -dv "$APP" 2>&1 | grep TeamIdentifier)"
+}
+
+# open-installed: start /Applications/Meetily-Own.app and wait for its window and its backend sidecar.
+cmd_open_installed() {
+  [ -d "$APP" ] || die "$APP is not installed (control-meetily install-release)"
+  open "$APP"
+  local t=0
+  until pgrep -f "$APP/Contents/MacOS/meetily-own-backend" >/dev/null \
+        && osa "tell application \"System Events\" to exists window 1 of process \"$PROC\"" | grep -q true; do
+    sleep 1; t=$((t+1)); [ $t -ge 60 ] && die "no window or no backend sidecar after 60s (screen locked? the AX tree has no window while it is)"
+  done
+  echo "ready: $(defaults read "$APP/Contents/Info.plist" CFBundleShortVersionString) after ${t}s"; cmd_backend
+}
+
+# quit: quit the app the way a user does (Cmd+Q path), so its exit handler stops the sidecar.
+cmd_quit() { osa "tell application id \"$BUNDLE_ID\" to quit" >/dev/null; sleep 3; cmd_backend; }
+
+# backend: the app and backend sidecar processes; flags a backend whose --parent-pid is gone.
+cmd_backend() {
+  local line pid parent n=0
+  echo "app: $(app_pid || true)"
+  while read -r pid line; do
+    n=$((n+1)); parent=$(echo "$line" | sed -n 's/.*--parent-pid \([0-9]*\).*/\1/p')
+    if [ -n "$parent" ] && ! kill -0 "$parent" 2>/dev/null; then echo "ORPHAN backend $pid (parent $parent is gone)"; else echo "backend $pid ${line%% --data-dir*}"; fi
+  done < <(pgrep -fl 'MacOS/meetily-own-backend|debug/meetily-own-backend' || true)
+  [ $n -eq 0 ] && echo "no backend process"
+  return 0
+}
+
+# click-at <x> <y>: click a screen point (points, not pixels) for icon buttons with no accessible name.
+cmd_click_at() { osa "tell application \"System Events\" to click at {$1, $2}" >/dev/null && echo "clicked at $1,$2"; }
+
+# wait-permission [timeout]: if a macOS permission dialog is open, notify the user and wait until they answer.
+# A script cannot answer it: macOS ignores synthetic clicks on TCC dialogs.
+cmd_wait_permission() {
+  local limit="${1:-1800}" t=0
+  perm_open() { [ "$(osa 'tell application "System Events" to count windows of process "UserNotificationCenter"')" -gt 0 ] 2>/dev/null; }
+  perm_open || { echo "no permission dialog"; return 0; }
+  screencapture -x "$EVIDENCE/$(date +%Y%m%d-%H%M%S)-permission-dialog.png"
+  osa 'display notification "A macOS permission dialog needs your answer" with title "Meetily verify" sound name "Glass"' >/dev/null
+  echo "permission dialog open; screenshot in $EVIDENCE; waiting for the user..."
+  while perm_open; do sleep 5; t=$((t+5)); [ $t -ge "$limit" ] && die "permission dialog still open after ${limit}s"; done
+  echo "permission dialog closed after ${t}s"
+}
+
 case "${1:-help}" in
   launch) shift; cmd_launch "$@";;
   doctor) cmd_doctor;;
@@ -164,5 +225,11 @@ case "${1:-help}" in
   db) shift; cmd_db "$1";;
   stop) cmd_stop;;
   reset-data) cmd_reset_data;;
-  *) sed -n '2,4p' "$0"; echo "commands: launch [timeout] | doctor | tree [filter] | click <role> <name> | set <role> <label> <value> | wait-for <text> [timeout] | type <text> | key <code> | shot <name> | logs [n] | db <sql> | stop | reset-data";;
+  install-release) shift; cmd_install_release "$@";;
+  open-installed) cmd_open_installed;;
+  quit) cmd_quit;;
+  backend) cmd_backend;;
+  click-at) shift; [ $# -eq 2 ] || die "usage: click-at <x> <y>"; cmd_click_at "$1" "$2";;
+  wait-permission) shift; cmd_wait_permission "$@";;
+  *) sed -n '2,4p' "$0"; echo "commands: launch [timeout] | doctor | tree [filter] | click <role> <name> | set <role> <label> <value> | wait-for <text> [timeout] | type <text> | key <code> | shot <name> | logs [n] | db <sql> | stop | reset-data | install-release [tag] | open-installed | quit | backend | click-at <x> <y> | wait-permission [timeout]";;
 esac
