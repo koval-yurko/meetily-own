@@ -141,6 +141,20 @@ Done when:
 - An installed older build of the fork finds the update, installs it and restarts.
 - A commit with only documentation does not make a release.
 
+### 0.3 Rename to Meetily-Own and a new README (docs only for the README)
+
+Steps:
+
+1. Rename the app so it installs next to the upstream Meetily: see item 11 in [Before you start](#3-before-you-start).
+2. Replace the root `README.md`: say that this is a fork of [Meetily](https://github.com/Zackriya-Solutions/meetily), why the fork exists, and how to install it. Keep only the "Key Features in Action" section from the old README. Keep the MIT credit to the original project.
+
+Done when:
+
+- `README.md` names the original project and the reasons for the fork, and has no upstream download, PRO or community links outside the credit.
+- Its local links resolve.
+
+Status 2026-12-11: done in PR #6.
+
 ---
 
 ## Phase 1: sidecar skeleton
