@@ -198,7 +198,9 @@ Measured on the dev Mac (macOS 26.6.1, Apple Silicon) with a local release build
 | App quit (AppleScript `quit`, 3 runs) | No `meetily-own-backend` process and no `_MEI*` folder stays |
 | App crash (`kill -9` of `meetily-own`) | The watchdog stops the sidecar within 2 s; no `_MEI*` folder stays |
 
-Open: the UI check of `/health` in About (the screen of the dev Mac was locked during the test), and the update test. The update test needs 2 published releases that both contain the sidecar: install release N, publish N+1, install the update while the sidecar runs, then start a recording and check that macOS does not ask for Microphone or Screen Recording again. The signature keeps the same team (4FWU8YBV4X) and bundle ID, so macOS should keep the permissions.
+UI check 2026-12-11: in the bundled release build, Settings → About shows "Backend: v0.6.0", read from `/health` through `get_backend_url`.
+
+Open: the update test. The update test needs 2 published releases that both contain the sidecar: install release N, publish N+1, install the update while the sidecar runs, then start a recording and check that macOS does not ask for Microphone or Screen Recording again. The signature keeps the same team (4FWU8YBV4X) and bundle ID, so macOS should keep the permissions.
 
 ---
 
