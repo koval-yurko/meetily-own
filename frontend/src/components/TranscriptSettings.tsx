@@ -1,5 +1,4 @@
 import { useState, useEffect } from 'react';
-import { invoke } from '@tauri-apps/api/core';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 import { Input } from './ui/input';
 import { Button } from './ui/button';
@@ -7,6 +6,7 @@ import { Label } from './ui/label';
 import { Eye, EyeOff, Lock, Unlock } from 'lucide-react';
 import { ModelManager } from './WhisperModelManager';
 import { ParakeetModelManager } from './ParakeetModelManager';
+import { backendFetch } from '@/services/backendService';
 
 
 export interface TranscriptModelProps {
@@ -42,7 +42,7 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
     const fetchApiKey = async (provider: string) => {
         try {
 
-            const data = await invoke('api_get_transcript_api_key', { provider }) as string;
+            const data = await backendFetch(`/settings/transcript/api-key/${encodeURIComponent(provider)}`) as string;
 
             setApiKey(data || '');
         } catch (err) {

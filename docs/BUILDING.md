@@ -33,6 +33,8 @@ rustc -vV
 
 Use the value printed after `host:` as `<host-triple>` below. If the helper build fails, stop: do not copy a binary or launch Tauri.
 
+If the build fails in `cpp-httplib` with `cannot initialize a variable of type 'X509_NAME *'`, the installed OpenSSL is too new for llama.cpp. The helper never uses HTTPS, so build it without OpenSSL, as CI does: `cargo clean -p llama-cpp-sys-2` (the CMake cache keeps the failed result), then `CMAKE_DISABLE_FIND_PACKAGE_OpenSSL=TRUE cargo build -p llama-helper`.
+
 Create `frontend/src-tauri/binaries/`, then copy the built executable using the paths for your platform, relative to the repository root. Replace `<host-triple>` with the actual value printed by `rustc`, not the literal placeholder:
 
 | Platform | Built executable | Staged destination |
@@ -59,12 +61,15 @@ The app starts the sidecar on a free port on `127.0.0.1`, gives it a random toke
 
 ```bash
 cd python-backend
-MEETILY_BACKEND_TOKEN=dev uv run meetily-own-backend --port 5170
+MEETILY_BACKEND_TOKEN=dev uv run meetily-own-backend --port 5170 \
+  --data-dir "$HOME/Library/Application Support/work.kovalchuk.yurii.meetily-own-preview"
 # in a second shell, from frontend/:
 MEETILY_BACKEND_URL=http://127.0.0.1:5170 MEETILY_BACKEND_TOKEN=dev pnpm run tauri:dev
 ```
 
 When `MEETILY_BACKEND_URL` is set, the app does not start the sidecar. Run the backend tests with `uv run pytest` in `python-backend/`.
+
+The sidecar owns the database schema: it runs the migrations in `python-backend/src/meetily_backend/migrations/` on `<data-dir>/meeting_minutes.sqlite` at start, and keeps the sqlx history table `_sqlx_migrations`. Add a new migration there as `<version>_<description>.sql`; never edit an applied one (the checksum check refuses it). The sidecar never creates the file: the Rust app creates or imports it during onboarding and then calls `POST /database/migrate`. Without `--data-dir`, the meetings and settings routes answer 503.
 
 After staging the helper, run application commands from `frontend/` with dependencies installed:
 

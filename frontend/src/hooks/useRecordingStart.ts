@@ -13,6 +13,7 @@ import {
   type ModelWithStatus,
 } from '@/lib/transcription-model-readiness';
 import { toast } from 'sonner';
+import { backendFetch } from '@/services/backendService';
 
 const TRANSCRIPTION_RUNTIME_START_ERROR_CODE = 'TRANSCRIPTION_RUNTIME_INITIALIZATION_FAILED';
 const TRANSCRIPTION_RUNTIME_USER_MESSAGE = 'Speech recognition could not initialize. Restart Meetily-Own. If the problem continues, repair or reinstall the app.';
@@ -70,7 +71,7 @@ export function useRecordingStart(
 
   const getTranscriptionProvider = useCallback(async (): Promise<string> => {
     try {
-      const config = await invoke<TranscriptConfig | null>('api_get_transcript_config');
+      const config = await backendFetch<TranscriptConfig | null>('/settings/transcript');
       return config?.provider || 'parakeet';
     } catch (error) {
       console.error('Failed to load transcription provider:', error);

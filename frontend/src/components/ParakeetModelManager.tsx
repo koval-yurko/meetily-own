@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { listen } from '@tauri-apps/api/event';
-import { invoke } from '@tauri-apps/api/core';
 import { motion, AnimatePresence } from 'framer-motion';
 import { toast } from 'sonner';
 import {
@@ -12,6 +11,7 @@ import {
   getModelDisplayInfo,
   getModelDisplayName
 } from '../lib/parakeet';
+import { backendFetch, jsonBody } from '@/services/backendService';
 
 interface ParakeetModelManagerProps {
   selectedModel?: string;
@@ -257,11 +257,11 @@ export function ParakeetModelManager({
 
   const saveModelSelection = async (modelName: string) => {
     try {
-      await invoke('api_save_transcript_config', {
+      await backendFetch('/settings/transcript', jsonBody('PUT', {
         provider: 'parakeet',
         model: modelName,
         apiKey: null
-      });
+      }));
     } catch (error) {
       console.error('Failed to save model selection:', error);
     }

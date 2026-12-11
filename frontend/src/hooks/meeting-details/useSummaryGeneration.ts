@@ -18,6 +18,7 @@ import {
   readCachedDetectedSummaryLanguage,
 } from '@/lib/summary-language-preferences';
 import { parseSummaryContent, readSummaryMetadata } from '@/lib/summary-content';
+import { backendFetch } from '@/services/backendService';
 
 async function resolveSummaryLanguage(
   meetingId: string,
@@ -404,11 +405,7 @@ export function useSummaryGeneration({
       console.log('📊 Fetching all transcripts for meeting:', meetingId);
 
       // First, get total count by fetching first page
-      const firstPage = await invokeTauri('api_get_meeting_transcripts', {
-        meetingId,
-        limit: 1,
-        offset: 0,
-      }) as { transcripts: Transcript[]; total_count: number; has_more: boolean };
+      const firstPage = await backendFetch(`/meetings/${encodeURIComponent(meetingId)}/transcripts?limit=1&offset=0`) as { transcripts: Transcript[]; total_count: number; has_more: boolean };
 
       const totalCount = firstPage.total_count;
       console.log(`📊 Total transcripts in database: ${totalCount}`);
@@ -418,11 +415,7 @@ export function useSummaryGeneration({
       }
 
       // Fetch all transcripts in one call
-      const allData = await invokeTauri('api_get_meeting_transcripts', {
-        meetingId,
-        limit: totalCount,
-        offset: 0,
-      }) as { transcripts: Transcript[]; total_count: number; has_more: boolean };
+      const allData = await backendFetch(`/meetings/${encodeURIComponent(meetingId)}/transcripts?limit=${totalCount}&offset=0`) as { transcripts: Transcript[]; total_count: number; has_more: boolean };
 
       console.log(`✅ Fetched ${allData.transcripts.length} transcripts from database`);
       return allData.transcripts;

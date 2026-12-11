@@ -8,6 +8,7 @@ import { invoke } from '@tauri-apps/api/core';
 import Analytics from '@/lib/analytics';
 import { toast } from 'sonner';
 import { BetaFeatures, BetaFeatureKey, loadBetaFeatures, saveBetaFeatures } from '@/types/betaFeatures';
+import { backendFetch } from '@/services/backendService';
 
 export interface OllamaModel {
   name: string;
@@ -304,7 +305,7 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
         const providers = ['claude', 'groq', 'openai', 'openrouter'];
         const keys = await Promise.all(
           providers.map(p =>
-            invoke<string>('api_get_api_key', { provider: p })
+            backendFetch<string>(`/settings/api-key/${encodeURIComponent(p)}`)
               .catch(() => null) // Gracefully handle missing keys
           )
         );

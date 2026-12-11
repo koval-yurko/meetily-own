@@ -7,6 +7,7 @@
 
 import { invoke } from '@tauri-apps/api/core';
 import { TranscriptModelProps } from '@/components/TranscriptSettings';
+import { backendFetch, jsonBody } from '@/services/backendService';
 
 export interface ModelConfig {
   provider: 'ollama' | 'groq' | 'claude' | 'openrouter' | 'openai' | 'builtin-ai' | 'custom-openai';
@@ -52,7 +53,7 @@ export class ConfigService {
    * @returns Promise with { provider, model, apiKey }
    */
   async getTranscriptConfig(): Promise<TranscriptModelProps> {
-    return invoke<TranscriptModelProps>('api_get_transcript_config');
+    return backendFetch<TranscriptModelProps>('/settings/transcript');
   }
 
   /**
@@ -60,7 +61,7 @@ export class ConfigService {
    * @returns Promise with { provider, model, whisperModel }
    */
   async getModelConfig(): Promise<ModelConfig> {
-    return invoke<ModelConfig>('api_get_model_config');
+    return backendFetch<ModelConfig>('/settings/model');
   }
 
   /**
@@ -76,7 +77,7 @@ export class ConfigService {
    * @returns Promise with CustomOpenAIConfig or null if not configured
    */
   async getCustomOpenAIConfig(): Promise<CustomOpenAIConfig | null> {
-    return invoke<CustomOpenAIConfig | null>('api_get_custom_openai_config');
+    return backendFetch<CustomOpenAIConfig | null>('/settings/custom-openai');
   }
 
   /**
@@ -85,14 +86,14 @@ export class ConfigService {
    * @returns Promise with result status
    */
   async saveCustomOpenAIConfig(config: CustomOpenAIConfig): Promise<{ status: string; message: string }> {
-    return invoke<{ status: string; message: string }>('api_save_custom_openai_config', {
+    return backendFetch<{ status: string; message: string }>('/settings/custom-openai', jsonBody('PUT', {
       endpoint: config.endpoint,
       apiKey: config.apiKey,
       model: config.model,
       maxTokens: config.maxTokens,
       temperature: config.temperature,
       topP: config.topP,
-    });
+    }));
   }
 
   /**

@@ -1,11 +1,14 @@
+import logging
 import hmac
 from pathlib import Path
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from . import __version__
+from . import __version__, meetings, settings
+from .db import Database, DatabaseNotReady
+from .deps import get_db
 
 # The WebView origins of the Tauri app: the bundled app (macOS) and `tauri dev` (devUrl in tauri.conf.json).
 TAURI_ORIGINS = ["tauri://localhost", "http://localhost:3118"]
@@ -15,6 +18,14 @@ def create_app(token: str, data_dir: Path | None = None, ffmpeg_path: Path | Non
     app = FastAPI(title="Meetily-Own backend", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.data_dir = data_dir
     app.state.ffmpeg_path = ffmpeg_path
+    app.state.db = Database(data_dir)
+    try:
+        app.state.db.connect().close()  # run the migrations at start when the file exists
+    except DatabaseNotReady:
+        pass  # first launch: the migrations run on the first request after the app creates the file
+    except Exception:
+        # Keep /health up; each database request then returns the error (500) instead of a restart loop.
+        logging.getLogger(__name__).exception("Database migration failed")
     expected = f"Bearer {token}".encode()
 
     @app.middleware("http")
@@ -35,5 +46,13 @@ def create_app(token: str, data_dir: Path | None = None, ffmpeg_path: Path | Non
     @app.get("/health")
     async def health():
         return {"status": "ok", "version": __version__}
+
+    @app.post("/database/migrate")
+    def migrate_database(db=Depends(get_db)):
+        """The Rust app calls this after it creates or imports the database file."""
+        return {"status": "ok"}
+
+    app.include_router(meetings.router)
+    app.include_router(settings.router)
 
     return app

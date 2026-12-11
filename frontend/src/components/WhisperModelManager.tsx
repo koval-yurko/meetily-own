@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { listen } from '@tauri-apps/api/event';
-import { invoke } from '@tauri-apps/api/core';
 import { motion, AnimatePresence } from 'framer-motion';
 import { toast } from 'sonner';
 import {
@@ -14,6 +13,7 @@ import {
   WhisperAPI
 } from '../lib/whisper';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
+import { backendFetch, jsonBody } from '@/services/backendService';
 
 interface ModelManagerProps {
   selectedModel?: string;
@@ -320,11 +320,11 @@ export function ModelManager({
 
   const saveModelSelection = async (modelName: string) => {
     try {
-      await invoke('api_save_transcript_config', {
+      await backendFetch('/settings/transcript', jsonBody('PUT', {
         provider: 'localWhisper',
         model: modelName,
         apiKey: null
-      });
+      }));
     } catch (error) {
       console.error('Failed to save model selection:', error);
     }

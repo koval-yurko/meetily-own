@@ -1,6 +1,6 @@
 ---
 name: verify-meetily
-description: Launch and drive the real Meetily desktop app (Tauri 2 dev build, Next.js UI in a WKWebView) on macOS through the Accessibility tree, and capture proof (window screenshots, AX tree dumps, app log, SQLite rows, files in the app data dir). Use when you change Meetily behavior and must show it works in the app, not only in tests: onboarding, recording, meetings list, summaries, settings.
+description: Launch and drive the real Meetily-Own desktop app on macOS (the Tauri 2 dev build, or a published release installed into /Applications) through the Accessibility tree, and capture proof (window screenshots, AX tree dumps, app log, SQLite rows, files in the app data dir). Use when you change Meetily behavior and must show it works in the app, not only in tests: onboarding, recording, meetings list, summaries, settings, the backend sidecar, and the install and update of a release.
 ---
 
 # Verify Meetily
@@ -41,6 +41,19 @@ Ready means all of these are true:
 
 From an empty data dir, the app runs its database migrations at start and shows onboarding step 1 ("Welcome to Meetily"). No seed data exists. Meetings must come from a real recording or an import.
 
+## Installed release (no build)
+
+Use this mode to test what users get: the signed release, its backend sidecar, and the update between 2 releases. Recipe: [features/release-update.md](features/release-update.md).
+
+```bash
+$C install-release [tag]   # default: the latest release. Moves an existing /Applications/Meetily-Own.app to /tmp/meetily-verify/app-backup-*
+$C open-installed          # starts it, waits for the window and the backend sidecar
+$C backend                 # app pid and backend processes; "ORPHAN" marks a backend whose app is gone
+$C quit                    # quits like Cmd+Q, so the app stops its sidecar
+```
+
+`tree`, `click`, `click-at`, `wait-for` and `shot` work for the installed app too. `launch`, `doctor`, `logs` and `stop` are for the dev build only. The installed app logs to `~/Library/Application Support/work.kovalchuk.yurii.meetily-own-preview/logs/Meetily-Own.log`.
+
 ## Doctor
 
 Run `$C doctor` first whenever something looks wrong. It is read-only and prints `ok`/`FAIL` for each of these checks:
@@ -62,6 +75,8 @@ It also prints the number of labeled buttons, the branch and HEAD, and the datab
 | `$C wait-for "<text>" [timeout]` | Polls the tree until the text appears. Use it instead of `sleep`. |
 | `$C db "<sql>"` | Runs a read-only query on `~/Library/Application Support/work.kovalchuk.yurii.meetily-own-preview/meeting_minutes.sqlite`. |
 | `$C logs [n]` | Prints the end of the app log. |
+| `$C click-at <x> <y>` | Clicks a screen point (points, not pixels). Use it for icon buttons with no accessible name. Take the point from a `shot` of the window: the PNG has 2 pixels per point, plus the window position from `tree`. |
+| `$C wait-permission [timeout]` | If a macOS permission dialog is open, saves a screenshot, shows a macOS notification to the user and waits until they answer it. |
 
 The tree walker is `scripts/ax.js` (JXA). AppleScript `entire contents` returns 0 elements for the WKWebView, so do not use it.
 
@@ -95,7 +110,7 @@ Evidence stays in `/tmp/meetily-verify/evidence`. Earlier data dirs stay in `/tm
 ## Isolation (read before running)
 
 - **Only 1 instance can run.** The app uses `tauri-plugin-single-instance`, and the data dir is fixed by the bundle identifier `work.kovalchuk.yurii.meetily-own-preview`.
-- **The data dir is not isolated.** The app has no env var or flag that changes the data dir. This is acceptable because the user develops on a different Mac from the one with the installed Meetily. Still, `launch` refuses to run beside another `meetily-own` process. `reset-data` only moves data aside.
+- **The data dir is not isolated.** The app has no env var or flag that changes the data dir. The dev build and the installed release (`/Applications/Meetily-Own.app`) on this Mac use the same data dir. Still, `launch` refuses to run beside another `meetily-own` process. `reset-data` only moves data aside.
 - **Never press "Let's Go" in onboarding.** It starts downloading about 670 MB (Parakeet) and 1.2–2.6 GB (summary model). The user decided that no models are installed: the refactor replaces local models with external STT and LLM services (`docs/architecture/system-design.md` section 9). If a run started a download by mistake, `stop`, then delete `~/Library/Application Support/work.kovalchuk.yurii.meetily-own-preview/models/*` and report it.
 
 ## Helpers
