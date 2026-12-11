@@ -133,25 +133,14 @@ def test_settings_round_trip(client):
     assert client.get("/settings/model").json() is None
     assert client.get("/settings/transcript").json() == {"provider": "parakeet", "model": "parakeet-tdt-0.6b-v3-int8", "apiKey": None}
 
-    model = {"provider": "openai", "model": "gpt-4o", "whisperModel": "large-v3", "apiKey": "sk-1", "ollamaEndpoint": None}
+    model = {"provider": "custom-openai", "model": "m", "whisperModel": "large-v3", "ollamaEndpoint": None}
     assert client.put("/settings/model", json=model).status_code == 200
     assert client.get("/settings/model").json() == model
-    assert client.get("/settings/api-key/openai").json() == "sk-1"
-    assert client.get("/settings/api-key/groq").json() == ""
-    assert client.get("/settings/api-key/nope").status_code == 400
+    assert client.get("/settings/api-key/openai").status_code == 404  # removed: keys never leave the keychain
 
     assert client.put("/settings/transcript", json={"provider": "deepgram", "model": "nova", "apiKey": "dg"}).status_code == 200
     assert client.get("/settings/transcript").json() == {"provider": "deepgram", "model": "nova", "apiKey": "dg"}
     assert client.get("/settings/transcript/api-key/deepgram").json() == "dg"
-
-    assert client.get("/settings/custom-openai").json() is None
-    bad = {"endpoint": "ftp://x", "model": "m"}
-    assert client.put("/settings/custom-openai", json=bad).status_code == 400
-    assert client.put("/settings/custom-openai", json={"endpoint": "http://x", "model": "m", "temperature": 3}).status_code == 422
-    custom = {"endpoint": " http://llm/v1 ", "apiKey": "ck", "model": "m", "maxTokens": 100, "temperature": 0.2, "topP": None}
-    assert client.put("/settings/custom-openai", json=custom).status_code == 200
-    assert client.get("/settings/custom-openai").json() == {**custom, "endpoint": "http://llm/v1"}
-    assert client.get("/settings/api-key/custom-openai").json() == "ck"
 
 
 def test_migrate_route_creates_the_schema_in_a_new_file(tmp_path):

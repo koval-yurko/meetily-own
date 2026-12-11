@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { backendFetch, jsonBody } from '@/services/backendService';
 import { normaliseLanguageCode } from '@/lib/summary-languages';
 
 export const SUMMARY_LANGUAGE_RECENTS_KEY = 'summaryLanguageRecents';
@@ -80,6 +80,10 @@ function writeLanguageFallback(
   }
 }
 
+function languagePath(meetingId: string, kind: 'summary-language' | 'detected-summary-language'): string {
+  return `/meetings/${encodeURIComponent(meetingId)}/${kind}`;
+}
+
 function normalisePreferenceResponse(
   raw: RawMeetingSummaryLanguagePreference
 ): MeetingSummaryLanguagePreference {
@@ -100,9 +104,7 @@ export async function readMeetingSummaryLanguage(
   meetingId: string
 ): Promise<MeetingSummaryLanguagePreference> {
   const response = normalisePreferenceResponse(
-    await invoke<RawMeetingSummaryLanguagePreference>('api_get_meeting_summary_language', {
-      meetingId,
-    })
+    await backendFetch<RawMeetingSummaryLanguagePreference>(languagePath(meetingId, 'summary-language'))
   );
 
   if (response.storage === 'local_fallback') {
@@ -122,10 +124,10 @@ export async function saveMeetingSummaryLanguage(
 ): Promise<MeetingSummaryLanguagePreference> {
   const normalised = language ? normaliseLanguageCode(language) : null;
   const response = normalisePreferenceResponse(
-    await invoke<RawMeetingSummaryLanguagePreference>('api_save_meeting_summary_language', {
-      meetingId,
-      summaryLanguage: normalised,
-    })
+    await backendFetch<RawMeetingSummaryLanguagePreference>(
+      languagePath(meetingId, 'summary-language'),
+      jsonBody('PUT', { summary_language: normalised }),
+    )
   );
 
   if (response.storage === 'local_fallback') {
@@ -156,9 +158,8 @@ export async function applyPinnedSummaryLanguageToMeeting(meetingId: string): Pr
 
 export async function readCachedDetectedSummaryLanguage(meetingId: string): Promise<string | null> {
   const response = normalisePreferenceResponse(
-    await invoke<RawMeetingSummaryLanguagePreference>(
-      'api_get_meeting_detected_summary_language',
-      { meetingId }
+    await backendFetch<RawMeetingSummaryLanguagePreference>(
+      languagePath(meetingId, 'detected-summary-language'),
     )
   );
 
@@ -176,12 +177,9 @@ export async function saveCachedDetectedSummaryLanguage(
 ): Promise<void> {
   const normalised = language ? normaliseLanguageCode(language) : null;
   const response = normalisePreferenceResponse(
-    await invoke<RawMeetingSummaryLanguagePreference>(
-      'api_save_meeting_detected_summary_language',
-      {
-        meetingId,
-        detectedSummaryLanguage: normalised,
-      }
+    await backendFetch<RawMeetingSummaryLanguagePreference>(
+      languagePath(meetingId, 'detected-summary-language'),
+      jsonBody('PUT', { detected_summary_language: normalised }),
     )
   );
 
@@ -200,9 +198,9 @@ export async function saveCachedDetectedSummaryLanguage(
 export async function detectTranscriptSummaryLanguage(
   transcriptTexts: string[]
 ): Promise<SummaryLanguageDetectionResult> {
-  const detection = await invoke<SummaryLanguageDetectionResult>(
-    'api_detect_transcript_summary_language',
-    { transcriptTexts }
+  const detection = await backendFetch<SummaryLanguageDetectionResult>(
+    '/summary-language/detect',
+    jsonBody('POST', { transcript_texts: transcriptTexts }),
   );
 
   return {

@@ -7,7 +7,7 @@ const invokeMock = mock(async (command: string) => {
 });
 mock.module('@tauri-apps/api/core', () => ({ invoke: invokeMock }));
 
-const { backendFetch, getBackendHealth, jsonBody } = await import('../../src/services/backendService');
+const { backendEvents, backendFetch, getBackendHealth, jsonBody } = await import('../../src/services/backendService');
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
@@ -48,5 +48,23 @@ describe('backend service', () => {
     await expect(backendFetch('/meetings/x')).rejects.toThrow('Meeting not found: x');
     globalThis.fetch = mock(async () => new Response('', { status: 401 })) as any;
     await expect(getBackendHealth()).rejects.toThrow('401');
+  });
+});
+
+describe('backend events', () => {
+  test('parses data events split across chunks and ignores comments', async () => {
+    const chunks = [': ping\n\ndata: {"status":"pen', 'ding","progress":{"current":1}}\r\n\r\n', 'event: x\ndata: {"status":"completed"}\n\n'];
+    let fetchInit: RequestInit | undefined;
+    globalThis.fetch = mock(async (_url: string, init?: RequestInit) => {
+      fetchInit = init;
+      const encoder = new TextEncoder();
+      return new Response(new ReadableStream({
+        start(controller) { chunks.forEach(chunk => controller.enqueue(encoder.encode(chunk))); controller.close(); },
+      }), { headers: { 'content-type': 'text/event-stream' } });
+    }) as any;
+    const events: unknown[] = [];
+    await backendEvents('/summaries/m1/events', data => { events.push(data); }, new AbortController().signal);
+    expect(events).toEqual([{ status: 'pending', progress: { current: 1 } }, { status: 'completed' }]);
+    expect((fetchInit!.headers as Record<string, string>).Authorization).toBe('Bearer secret');
   });
 });

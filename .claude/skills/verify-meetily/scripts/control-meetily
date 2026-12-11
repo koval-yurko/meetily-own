@@ -42,8 +42,8 @@ cmd_launch() {
   is_ours_running && die "an instance started by this skill is already running (pid $(our_pid)); run stop first"
   [ -n "$(app_pid)" ] && die "a '$PROC' process is running that this skill did not start; refusing to drive or kill it (single-instance app, shared data dir)"
   lsof -nP -iTCP:$DEV_PORT -sTCP:LISTEN >/dev/null 2>&1 && die "port $DEV_PORT is busy; another dev server is running"
-  [ -f "$FRONTEND/src-tauri/binaries/llama-helper-$(/opt/homebrew/opt/rustup/bin/rustc -vV | sed -n 's/^host: //p')" ] \
-    || die "llama-helper is not staged; see docs/BUILDING.md#first-run-sidecar-setup"
+  [ -f "$FRONTEND/src-tauri/binaries/meetily-own-backend-$(/opt/homebrew/opt/rustup/bin/rustc -vV | sed -n 's/^host: //p')" ] \
+    || die "the backend sidecar is not staged; run scripts/stage-backend-dev.sh (docs/BUILDING.md#first-run-sidecar-setup)"
   toolchain_path
   [ -d "$FRONTEND/node_modules" ] || (cd "$FRONTEND" && CI=true pnpm install --frozen-lockfile) || die "pnpm install failed"
   : > "$STATE/app.log"
@@ -131,7 +131,8 @@ cmd_logs() { tail -n "${1:-40}" "$STATE/app.log"; }
 
 cmd_db() {
   [ -f "$DB" ] || die "no database at $DB"
-  sqlite3 -readonly "$DB" "$1"
+  # -readonly fails while the running app holds the WAL files; query_only still refuses writes.
+  sqlite3 -readonly "$DB" "$1" 2>/dev/null || sqlite3 -cmd "PRAGMA query_only=1" "$DB" "$1"
 }
 
 cmd_stop() {

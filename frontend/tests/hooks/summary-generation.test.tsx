@@ -22,27 +22,39 @@ const notify = mock(() => {});
 mock.module('sonner', () => ({ toast: { info: notify, error: notify, success: notify, warning: notify } }));
 const trackCompletion = mock(async (..._args: Parameters<typeof originalAnalytics.default.trackSummaryGenerationCompleted>) => {});
 mock.module('../../src/lib/analytics', () => ({ default: {
-  trackBackendConnection() {}, trackSummaryGenerationStarted: async () => {},
+  trackBackendConnection() {}, trackSummaryGenerationStarted: async () => {}, trackCustomPromptUsed: async () => {},
   trackSummaryGenerationCompleted: trackCompletion,
 } }));
 let startProcess: () => Promise<{ process_id: string }>;
 let getSummary: (meetingId: string) => Promise<SummaryProcessResponse>;
-const invoke = mock(async (command: string, args?: Record<string, unknown>): Promise<unknown> => {
+const invoke = mock(async (command: string): Promise<unknown> => {
   if (command === 'doodle_sync') return null;
-  if (command === 'api_get_summary') return getSummary(args!.meetingId as string);
-  if (command === 'get_ollama_models') return [{ name: 'test' }];
-  if (command === 'api_process_transcript') return startProcess();
-  if (command === 'api_cancel_summary') return { cancelled: true };
   throw new Error(`Unexpected command: ${command}`);
 });
 mock.module('@tauri-apps/api/core', () => ({ invoke }));
-const backendFetch = mock(async (path: string): Promise<unknown> => {
+const backendFetch = mock(async (path: string, _init?: RequestInit): Promise<unknown> => {
   if (path === '/meetings') return [];
   if (/^\/meetings\/[^/]+\/transcripts/.test(path)) return { transcripts: [{ text: 'Meeting transcript', timestamp: '00:00' }], total_count: 1 };
+  if (path === '/summaries') return startProcess();
+  if (/^\/summaries\/[^/]+\/cancel$/.test(path)) return { cancelled: true };
+  const summary = path.match(/^\/summaries\/([^/]+)$/);
+  if (summary) return getSummary(decodeURIComponent(summary[1]));
   throw new Error(`Unexpected path: ${path}`);
 });
-mock.module('../../src/services/backendService', () => ({ ...originalBackend, backendFetch }));
-
+// A controllable summary event stream in place of the Server-Sent Events of the sidecar.
+interface Stream { path: string; onData: (data: unknown) => void | Promise<void>; signal: AbortSignal; fail: (error: Error) => void }
+let streams: Stream[] = [];
+const backendEvents = mock((path: string, onData: Stream['onData'], signal: AbortSignal) => new Promise<void>((_resolve, reject) => {
+  const fail = (error: unknown) => reject(error);
+  // Like backendEvents, a callback error ends the stream with that error.
+  streams.push({ path, signal, fail, onData: async data => { try { await onData(data); } catch (error) { fail(error); } } });
+  signal.addEventListener('abort', () => reject(new Error('aborted')));
+}));
+mock.module('../../src/services/backendService', () => ({ ...originalBackend, backendFetch, backendEvents }));
+const openStreams = () => streams.filter(stream => !stream.signal.aborted);
+async function emit(data: SummaryProcessResponse) {
+  await act(async () => { for (const stream of openStreams()) await stream.onData(data); });
+}
 mock.module('../../src/lib/summary-language-preferences', () => ({
   readCachedDetectedSummaryLanguage: async () => null,
   detectAndCacheSummaryLanguage: async () => ({ language: 'en' }),
@@ -64,7 +76,7 @@ function Status({ initialSummary, meetingId = 'meeting-a' }: {
   const [title, updateMeetingTitle] = useState('Original title');
   state = useSummaryGeneration({
     meeting: { id: meetingId, created_at: '2026-09-01T00:00:00Z' },
-    transcripts: [], modelConfig: { provider: 'ollama', model: configuredModel, whisperModel: 'base' },
+    transcripts: [], modelConfig: { provider: 'custom-openai', model: configuredModel },
     isModelConfigLoading: false, selectedTemplate: 'daily_standup',
     setAiSummary, updateMeetingTitle, initialSummary,
   });
@@ -72,10 +84,6 @@ function Status({ initialSummary, meetingId = 'meeting-a' }: {
 }
 
 let renderer: ReactTestRenderer;
-const timers = new Map<number, () => Promise<void>>();
-let nextTimer = 0;
-const realSetInterval = globalThis.setInterval;
-const realClearInterval = globalThis.clearInterval;
 const originalDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
 beforeEach(() => {
   Object.defineProperty(globalThis, 'document', {
@@ -84,18 +92,13 @@ beforeEach(() => {
   });
   renderer = undefined as unknown as ReactTestRenderer;
   configuredModel = 'test';
-  timers.clear(); notify.mockClear(); trackCompletion.mockClear(); invoke.mockClear();
+  streams = [];
+  notify.mockClear(); trackCompletion.mockClear(); invoke.mockClear(); backendFetch.mockClear();
   getSummary = async () => response();
   startProcess = async () => ({ process_id: 'attempt-a' });
-  globalThis.setInterval = ((callback: () => Promise<void>) => {
-    const id = ++nextTimer; timers.set(id, callback); return id;
-  }) as typeof setInterval;
-  globalThis.clearInterval = ((id: number) => { timers.delete(id); }) as typeof clearInterval;
 });
 afterEach(async () => {
   if (renderer) await act(async () => renderer.unmount());
-  globalThis.setInterval = realSetInterval;
-  globalThis.clearInterval = realClearInterval;
   if (originalDocument) Object.defineProperty(globalThis, 'document', originalDocument);
   else Reflect.deleteProperty(globalThis, 'document');
 });
@@ -106,35 +109,29 @@ async function show(initialSummary: SummaryProcessResponse | null, meetingId = '
   });
 }
 const text = () => JSON.stringify(renderer.toJSON());
-async function tick() {
-  await act(async () => { for (const callback of [...timers.values()]) callback(); });
-}
+const cancelCalls = () => backendFetch.mock.calls.filter(([path]) => path.endsWith('/cancel'));
 
 describe('summary state restored when returning to a meeting', () => {
-  test('repeated recovery read failures end regeneration and retain visible notes', async () => {
+  test('a stream error ends regeneration with an error and keeps the visible notes', async () => {
     await show(response({ data: { markdown: 'Previous summary' } }));
-    getSummary = async () => { throw new Error('Database unavailable'); };
-    await tick();
+    expect(openStreams().map(stream => stream.path)).toEqual(['/summaries/meeting-a/events']);
+    await act(async () => openStreams()[0].fail(new Error('Database unavailable')));
     expect(state.summaryStatus).toBe('error');
     expect(state.summaryError).toContain('Database unavailable');
     expect(text()).toContain('Previous summary');
-    expect(timers.size).toBe(0);
+    expect(openStreams()).toHaveLength(0);
   });
 
   test('failed cancellation recovery ends loading without discarding visible notes', async () => {
     await show(response({ data: { markdown: 'Previous summary' } }));
-    let reads = 0;
-    getSummary = async () => {
-      if (++reads === 1) return response({ status: 'cancelled' });
-      throw new Error('Database unavailable');
-    };
-    await tick();
+    getSummary = async () => { throw new Error('Database unavailable'); };
+    await emit(response({ status: 'cancelled' }));
     expect(state.summaryStatus).toBe('error');
     expect(text()).toContain('Previous summary');
-    expect(timers.size).toBe(0);
+    expect(openStreams()).toHaveLength(0);
   });
 
-  test.each(['read', 'callback'])('polling stops when %s fails and its error callback also rejects', async (failure) => {
+  test.each(['stream', 'callback'])('the stream closes when the %s fails and its error callback also rejects', async (failure) => {
     function RejectingConsumer() {
       const { startSummaryPolling } = useSidebar();
       useEffect(() => {
@@ -147,34 +144,51 @@ describe('summary state restored when returning to a meeting', () => {
     await act(async () => {
       renderer = create(<SidebarProvider><RejectingConsumer /></SidebarProvider>);
     });
-    getSummary = async () => {
-      if (failure === 'read') throw new Error('Database unavailable');
-      return response({ status: 'completed', data: { markdown: 'Finished summary' } });
-    };
-    await tick();
-    expect(timers.size).toBe(0);
+    if (failure === 'stream') await act(async () => openStreams()[0].fail(new Error('Database unavailable')));
+    else await emit(response({ status: 'completed', data: { markdown: 'Finished summary' } }));
+    expect(openStreams()).toHaveLength(0);
+  });
+
+  test('a stream that ends without a final status reports an error', async () => {
+    const updates: SummaryProcessResponse[] = [];
+    backendEvents.mockImplementationOnce(async () => {});
+    function Consumer() {
+      const { startSummaryPolling } = useSidebar();
+      useEffect(() => startSummaryPolling('meeting-a', 'attempt-a', result => { updates.push(result); }), [startSummaryPolling]);
+      return null;
+    }
+    await act(async () => { renderer = create(<SidebarProvider><Consumer /></SidebarProvider>); });
+    expect(updates.map(update => update.status)).toEqual(['error']);
   });
 
   test('resumes pending generation after leaving and returning, then displays completion', async () => {
     await show(response());
     expect(text()).toContain('processing');
     await show(null);
-    expect(timers.size).toBe(0);
+    expect(openStreams()).toHaveLength(0);
     await show(response());
     expect(text()).toContain('processing');
-    getSummary = async () => response({ status: 'completed', data: { markdown: 'Finished summary' }, meetingName: 'New title' });
-    await tick();
+    await emit(response({ status: 'completed', data: { markdown: 'Finished summary' }, meetingName: 'New title' }));
     expect(text()).toContain('completed');
     expect(text()).toContain('Finished summary');
     expect(text()).toContain('New title');
-    expect(timers.size).toBe(0);
+    expect(openStreams()).toHaveLength(0);
+  });
+
+  test('progress events show their message while the job runs', async () => {
+    await show(response());
+    await emit(response({ progress: { stage: 'chunk', current: 2, total: 5, message: 'Summarizing part 2 of 5' } }));
+    expect(state.summaryStatus).toBe('processing');
+    expect(state.summaryProgress?.message).toBe('Summarizing part 2 of 5');
+    expect(state.getSummaryStatusMessage('processing')).toBe('Summarizing part 2 of 5');
+    expect(openStreams()).toHaveLength(1);
   });
 
   test('keeps regeneration loading with old content and restores content on failure', async () => {
     await show(response({ data: { markdown: 'Previous summary' } }));
     expect(text()).toContain('processing');
     getSummary = async () => response({ status: 'failed', error: 'Model unavailable', data: { markdown: 'Previous summary' } });
-    await tick();
+    await emit(response({ status: 'failed', error: 'Model unavailable' }));
     expect(text()).toContain('completed');
     expect(text()).toContain('Previous summary');
   });
@@ -183,7 +197,7 @@ describe('summary state restored when returning to a meeting', () => {
     await show(response({ status: 'failed', error: 'Model unavailable' }));
     expect(text()).toContain('error');
     expect(text()).toContain('Model unavailable');
-    expect(timers.size).toBe(0);
+    expect(openStreams()).toHaveLength(0);
   });
 
   test('keeps restored notes and exposes a regeneration failure that happened while away', async () => {
@@ -194,14 +208,13 @@ describe('summary state restored when returning to a meeting', () => {
     expect(notify).not.toHaveBeenCalled();
   });
 
-  test('ordinary rerenders keep the existing poll attached', async () => {
+  test('ordinary rerenders keep the existing stream attached', async () => {
     const initial = response();
     await show(initial);
-    const timer = [...timers.keys()][0];
+    const [stream] = openStreams();
     await show(initial);
-    expect([...timers.keys()]).toEqual([timer]);
-    getSummary = async () => response({ status: 'completed', data: { markdown: 'Finished summary' } });
-    await tick();
+    expect(openStreams()).toEqual([stream]);
+    await emit(response({ status: 'completed', data: { markdown: 'Finished summary' } }));
     expect(state.summaryStatus).toBe('completed');
   });
 
@@ -213,7 +226,7 @@ describe('summary state restored when returning to a meeting', () => {
     await show(response({ status: 'cancelled', data: { markdown: 'Restored summary' } }));
     expect(state.summaryStatus).toBe('completed');
     expect(text()).toContain('Restored summary');
-    expect(timers.size).toBe(0);
+    expect(openStreams()).toHaveLength(0);
     expect(notify).not.toHaveBeenCalled();
     expect(trackCompletion).not.toHaveBeenCalled();
   });
@@ -221,24 +234,24 @@ describe('summary state restored when returning to a meeting', () => {
   test('ignores a response belonging to another meeting', async () => {
     await show(response({ meeting_id: 'meeting-b' }));
     expect(state.summaryStatus).toBe('idle');
-    expect(timers.size).toBe(0);
+    expect(openStreams()).toHaveLength(0);
   });
 
   test('Stop uses the restored process token', async () => {
     await show(response());
     await act(async () => state.handleStopGeneration());
-    expect(invoke.mock.calls).toContainEqual(['api_cancel_summary', { meetingId: 'meeting-a', processId: 'attempt-a' }]);
+    const [path, init] = cancelCalls()[0];
+    expect(path).toBe('/summaries/meeting-a/cancel');
+    expect(JSON.parse(String(init!.body))).toEqual({ process_id: 'attempt-a' });
     expect(state.summaryStatus).toBe('idle');
-    expect(timers.size).toBe(0);
+    expect(openStreams()).toHaveLength(0);
   });
 
   test('a late completion from meeting A cannot change meeting B', async () => {
-    let resolve!: (value: SummaryProcessResponse) => void;
-    getSummary = () => new Promise(done => { resolve = done; });
     await show(response());
-    await tick();
+    const [streamA] = openStreams();
     await show(response({ meeting_id: 'meeting-b', status: 'idle', start: null }), 'meeting-b');
-    await act(async () => resolve(response({ status: 'completed', data: { markdown: 'Wrong meeting' } })));
+    await act(async () => streamA.onData(response({ status: 'completed', data: { markdown: 'Wrong meeting' } })));
     expect(state.summaryStatus).toBe('idle');
     expect(text()).not.toContain('Wrong meeting');
     expect(notify).not.toHaveBeenCalled();
@@ -252,13 +265,53 @@ describe('summary state restored when returning to a meeting', () => {
     await act(async () => { generation = state.handleGenerateSummary(); });
     await show(null);
     await act(async () => { resolve({ process_id: 'attempt-a' }); await generation; });
-    expect(invoke.mock.calls.filter(([command]) => command === 'api_cancel_summary')).toEqual([]);
-    expect(timers.size).toBe(0);
+    expect(cancelCalls()).toEqual([]);
+    expect(openStreams()).toHaveLength(0);
     await show(response());
     expect(state.summaryStatus).toBe('processing');
-    getSummary = async () => response({ status: 'completed', data: { markdown: 'Finished summary' } });
-    await tick();
+    await emit(response({ status: 'completed', data: { markdown: 'Finished summary' } }));
     expect(state.summaryStatus).toBe('completed');
+  });
+
+  test('a new generation posts the transcript and shows the completed summary', async () => {
+    await show(response({ status: 'idle', start: null }));
+    await act(async () => state.handleGenerateSummary('Focus on risks'));
+    const [, init] = backendFetch.mock.calls.find(([path]) => path === '/summaries')!;
+    expect(JSON.parse(String(init!.body))).toEqual({
+      meeting_id: 'meeting-a', text: '00:00 Meeting transcript', template_id: 'daily_standup',
+      custom_prompt: 'Focus on risks', summary_language: 'en',
+    });
+    expect(state.summaryStatus).toBe('processing');
+    await emit(response({ status: 'completed', data: { markdown: 'Finished summary' } }));
+    expect(state.summaryStatus).toBe('completed');
+    expect(text()).toContain('Finished summary');
+  });
+
+  test('a failed new generation shows the error', async () => {
+    await show(response({ status: 'idle', start: null }));
+    await act(async () => state.handleGenerateSummary());
+    await emit(response({ status: 'failed', error: 'The API key was rejected.' }));
+    expect(state.summaryStatus).toBe('error');
+    expect(state.summaryError).toBe('The API key was rejected.');
+    expect(notify).toHaveBeenCalledWith('Failed to generate summary', { description: 'The API key was rejected.' });
+    expect(openStreams()).toHaveLength(0);
+  });
+
+  test('a cancelled generation restores the saved summary', async () => {
+    await show(response({ data: { markdown: 'Previous summary' } }));
+    getSummary = async () => response({ status: 'cancelled', data: { markdown: 'Previous summary' } });
+    await emit(response({ status: 'cancelled' }));
+    expect(state.summaryStatus).toBe('completed');
+    expect(text()).toContain('Previous summary');
+    expect(openStreams()).toHaveLength(0);
+  });
+
+  test('generation without a configured model opens the settings', async () => {
+    configuredModel = '';
+    await show(response({ status: 'idle', start: null }));
+    await act(async () => state.handleGenerateSummary());
+    expect(state.summaryStatus).toBe('error');
+    expect(backendFetch.mock.calls.some(([path]) => path === '/summaries')).toBe(false);
   });
 
   test('completion analytics retain the model used to start the attempt after settings change', async () => {
@@ -267,21 +320,18 @@ describe('summary state restored when returning to a meeting', () => {
     await act(async () => state.handleGenerateSummary());
     configuredModel = 'different-model';
     await show(initial);
-    getSummary = async () => response({ status: 'completed', data: { markdown: 'Finished summary' } });
-    await tick();
-    expect(trackCompletion.mock.calls[0]?.slice(0, 3)).toEqual(['ollama', 'test', true]);
+    await emit(response({ status: 'completed', data: { markdown: 'Finished summary' } }));
+    expect(trackCompletion.mock.calls[0]?.slice(0, 3)).toEqual(['custom-openai', 'test', true]);
   });
 
-  test('old in-flight poll cannot stop a resumed poll for the same process', async () => {
-    let resolve!: (value: SummaryProcessResponse) => void;
-    getSummary = () => new Promise(done => { resolve = done; });
+  test('an old stream cannot stop a resumed stream for the same process', async () => {
     await show(response());
-    await tick();
+    const [oldStream] = openStreams();
     await show(null);
     await show(response());
-    await act(async () => resolve(response({ status: 'completed', data: { markdown: 'Finished summary' } })));
-    getSummary = async () => response({ status: 'completed', data: { markdown: 'Finished summary' } });
-    await tick();
+    await act(async () => oldStream.onData(response({ status: 'completed', data: { markdown: 'Finished summary' } })));
+    expect(openStreams()).toHaveLength(1);
+    await emit(response({ status: 'completed', data: { markdown: 'Finished summary' } }));
     expect(state.summaryStatus).toBe('completed');
     expect(text()).toContain('Finished summary');
   });
