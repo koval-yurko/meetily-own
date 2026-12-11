@@ -6,7 +6,7 @@ import Analytics from '@/lib/analytics';
 import { invoke } from '@tauri-apps/api/core';
 import { useRecordingState } from '@/contexts/RecordingStateContext';
 import type { SummaryProcessResponse } from '@/types';
-import { backendFetch } from '@/services/backendService';
+import { backendEvents, backendFetch } from '@/services/backendService';
 
 
 
@@ -32,9 +32,10 @@ interface TranscriptSearchResult {
 
 interface SummaryPoll {
   processId: string;
-  timer: NodeJS.Timeout;
-  inFlight: boolean;
+  controller: AbortController;
 }
+
+const TERMINAL_SUMMARY_STATUSES = new Set(['completed', 'error', 'failed', 'cancelled', 'idle']);
 
 interface SidebarContextType {
   currentMeeting: CurrentMeeting | null;
@@ -213,13 +214,13 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  // Summary polling management
+  // Summary status: one Server-Sent Events subscription per meeting
   const stopSummaryPolling = React.useCallback((meetingId: string, processId?: string) => {
     const poll = summaryPollsRef.current.get(meetingId);
     if (!poll || (processId && poll.processId !== processId)) {
       return;
     }
-    clearInterval(poll.timer);
+    poll.controller.abort();
     summaryPollsRef.current.delete(meetingId);
   }, []);
 
@@ -229,53 +230,24 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
     onUpdate: (result: SummaryProcessResponse) => void | Promise<void>
   ) => {
     stopSummaryPolling(meetingId);
-    let pollCount = 0;
-    const maxPolls = 200;
-    const poll = async () => {
-      const entry = summaryPollsRef.current.get(meetingId);
-      if (!entry || entry.processId !== processId || entry.inFlight) {
-        return;
-      }
-      entry.inFlight = true;
+    const entry: SummaryPoll = { processId, controller: new AbortController() };
+    summaryPollsRef.current.set(meetingId, entry);
+    const isActive = () => summaryPollsRef.current.get(meetingId) === entry;
+
+    void (async () => {
       try {
-        pollCount += 1;
-        if (pollCount >= maxPolls) {
-          await onUpdate({
-            status: 'error',
-            meetingName: null,
-            meeting_id: meetingId,
-            start: processId,
-            end: null,
-            data: null,
-            error: 'Summary generation timed out after 15 minutes. Please try again or check your model configuration.',
-          });
-          if (summaryPollsRef.current.get(meetingId) === entry) {
+        await backendEvents(`/summaries/${encodeURIComponent(meetingId)}/events`, async data => {
+          const result = data as SummaryProcessResponse;
+          if (!isActive() || result.start !== processId) return;
+          await onUpdate(result);
+          if (isActive() && TERMINAL_SUMMARY_STATUSES.has(result.status)) {
             stopSummaryPolling(meetingId, processId);
           }
-          return;
-        }
-
-        const result = await invoke<SummaryProcessResponse>('api_get_summary', { meetingId });
-        const current = summaryPollsRef.current.get(meetingId);
-        if (current !== entry || result.start !== processId) {
-          return;
-        }
-        await onUpdate(result);
-        if (summaryPollsRef.current.get(meetingId) !== entry) return;
-        if (
-          result.status === 'completed'
-          || result.status === 'error'
-          || result.status === 'failed'
-          || result.status === 'cancelled'
-          || (result.status === 'idle' && pollCount > 1)
-        ) {
-          stopSummaryPolling(meetingId, processId);
-        }
+        }, entry.controller.signal);
+        if (isActive()) throw new Error('The summary status stream ended before the summary finished.');
       } catch (error) {
-        const current = summaryPollsRef.current.get(meetingId);
-        if (current !== entry) {
-          return;
-        }
+        if (!isActive()) return;
+        stopSummaryPolling(meetingId, processId);
         try {
           await onUpdate({
             status: 'error',
@@ -287,30 +259,16 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
             error: error instanceof Error ? error.message : 'Unknown error',
           });
         } catch (callbackError) {
-          console.error('Failed to handle summary polling error:', callbackError);
-        } finally {
-          if (summaryPollsRef.current.get(meetingId) === entry) {
-            stopSummaryPolling(meetingId, processId);
-          }
-        }
-      } finally {
-        const current = summaryPollsRef.current.get(meetingId);
-        if (current === entry) {
-          current.inFlight = false;
+          console.error('Failed to handle summary status error:', callbackError);
         }
       }
-    };
-
-    const timer = setInterval(() => void poll(), 5000);
-    summaryPollsRef.current.set(meetingId, { processId, timer, inFlight: false });
+    })();
   }, [stopSummaryPolling]);
 
   useEffect(() => () => {
-    summaryPollsRef.current.forEach(({ timer }) => clearInterval(timer));
+    summaryPollsRef.current.forEach(({ controller }) => controller.abort());
     summaryPollsRef.current.clear();
   }, []);
-
-
 
   return (
     <SidebarContext.Provider value={{

@@ -10,7 +10,7 @@ export function WelcomeStep() {
   const features = [
     {
       icon: Lock,
-      title: 'Your data never leaves your device',
+      title: 'Recordings stay on your device',
     },
     {
       icon: Sparkles,
@@ -18,14 +18,14 @@ export function WelcomeStep() {
     },
     {
       icon: Cpu,
-      title: 'Works offline, no cloud required',
+      title: 'Summaries with your own LLM endpoint',
     },
   ];
 
   return (
     <OnboardingContainer
       title="Welcome to Meetily-Own"
-      description="Record. Transcribe. Summarize. All on your device."
+      description="Record. Transcribe. Summarize with your own LLM."
       step={1}
       hideProgress={true}
     >

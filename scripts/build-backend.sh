@@ -21,7 +21,8 @@ uv sync --frozen
 
 args=(--onefile --noconfirm --clean --name "$NAME" --paths src
       --distpath "$OUT" --workpath build/pyinstaller --specpath build
-      --add-data "$ROOT/python-backend/src/meetily_backend/migrations:meetily_backend/migrations")
+      --add-data "$ROOT/python-backend/src/meetily_backend/migrations:meetily_backend/migrations"
+      --add-data "$ROOT/python-backend/src/meetily_backend/templates/*.json:meetily_backend/templates")
 if [[ -n "$IDENTITY" ]]; then
   args+=(--codesign-identity "$IDENTITY")
 fi

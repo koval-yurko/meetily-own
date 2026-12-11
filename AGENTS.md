@@ -6,7 +6,7 @@ These instructions apply to AI coding agents working in this repository.
 
 - Meetily is a desktop application for recording meetings, transcribing audio, and generating summaries.
 - The supported app lives in `frontend/`: Next.js/React provides the UI, and the Rust/Tauri core handles native behavior, audio, persistence, transcription, and summary orchestration.
-- Local transcription uses Whisper or Parakeet. Summaries use the configured local or cloud provider; do not assume every provider runs locally.
+- Local transcription uses Whisper or Parakeet. Summaries use an external OpenAI-compatible LLM through the Python sidecar (`python-backend/`); the app runs no summary model.
 - Frontend code invokes Tauri commands; Rust emits events that update frontend state. Preserve existing command contracts, event payloads, and state ownership.
 - `backend/` is an unsupported legacy archive, not a runtime dependency or a place to add new application behavior. Its FastAPI/CORS behavior is not a supported production API.
 
@@ -16,7 +16,7 @@ See [architecture and audio pipeline](docs/architecture.md), including [frontend
 
 Use pnpm 11.22.0. Run these commands from `frontend/`:
 
-Before running desktop dev/build commands, complete the [first-run sidecar setup](docs/BUILDING.md#first-run-sidecar-setup). Installing frontend dependencies alone does not stage `llama-helper`.
+Before running desktop dev/build commands, complete the [first-run sidecar setup](docs/BUILDING.md#first-run-sidecar-setup). Installing frontend dependencies alone does not stage the `meetily-own-backend` sidecar.
 
 | Command | Purpose |
 | --- | --- |
@@ -59,7 +59,7 @@ See [build and platform setup](docs/BUILDING.md), [development commands and debu
 | Transcription providers and workers | [transcription/](frontend/src-tauri/src/audio/transcription/) |
 | Whisper model loading and acceleration | [whisper_engine/](frontend/src-tauri/src/whisper_engine/) |
 | Parakeet model loading and inference | [parakeet_engine/](frontend/src-tauri/src/parakeet_engine/) |
-| Summary providers and orchestration | [summary/](frontend/src-tauri/src/summary/) |
+| Summaries, templates and the LLM client (Python sidecar) | [summary.py](python-backend/src/meetily_backend/summary.py), [llm.py](python-backend/src/meetily_backend/llm.py), [llm_settings.py](python-backend/src/meetily_backend/llm_settings.py) |
 | Recording UI and shared frontend state | [page.tsx](frontend/src/app/page.tsx), [SidebarProvider.tsx](frontend/src/components/Sidebar/SidebarProvider.tsx), [RecordingStateContext.tsx](frontend/src/contexts/RecordingStateContext.tsx) |
 
 ## Verification and Privacy

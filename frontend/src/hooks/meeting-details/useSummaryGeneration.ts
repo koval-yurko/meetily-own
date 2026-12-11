@@ -4,11 +4,11 @@ import {
   MeetingSummary,
   ProcessTranscriptResponse,
   SummaryProcessResponse,
+  SummaryProgress,
   Transcript,
 } from '@/types';
 import { ModelConfig } from '@/components/ModelSettingsModal';
 import { useSidebar } from '@/components/Sidebar/SidebarProvider';
-import { invoke as invokeTauri } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 import Analytics from '@/lib/analytics';
 
@@ -18,7 +18,18 @@ import {
   readCachedDetectedSummaryLanguage,
 } from '@/lib/summary-language-preferences';
 import { parseSummaryContent, readSummaryMetadata } from '@/lib/summary-content';
-import { backendFetch } from '@/services/backendService';
+import { backendFetch, jsonBody } from '@/services/backendService';
+
+function readSummary(meetingId: string): Promise<SummaryProcessResponse> {
+  return backendFetch<SummaryProcessResponse>(`/summaries/${encodeURIComponent(meetingId)}`);
+}
+
+function cancelSummary(meetingId: string, processId: string): Promise<CancelSummaryResponse> {
+  return backendFetch<CancelSummaryResponse>(
+    `/summaries/${encodeURIComponent(meetingId)}/cancel`,
+    jsonBody('POST', { process_id: processId }),
+  );
+}
 
 async function resolveSummaryLanguage(
   meetingId: string,
@@ -101,6 +112,7 @@ export function useSummaryGeneration({
       ? restored?.error || 'Summary generation failed. Please retry.'
       : null,
   );
+  const [summaryProgress, setSummaryProgress] = useState<SummaryProgress | null>(null);
   const mountedRef = useRef(true);
   const visibleMeetingIdRef = useRef(meeting.id);
   visibleMeetingIdRef.current = meeting.id;
@@ -116,6 +128,9 @@ export function useSummaryGeneration({
   const { startSummaryPolling, stopSummaryPolling } = useSidebar();
 
   const getSummaryStatusMessage = useCallback((status: SummaryStatus) => {
+    if (summaryProgress && (status === 'processing' || status === 'regenerating')) {
+      return summaryProgress.message;
+    }
     switch (status) {
       case 'processing':
         return 'Processing transcript...';
@@ -130,7 +145,7 @@ export function useSummaryGeneration({
       default:
         return '';
     }
-  }, []);
+  }, [summaryProgress]);
 
   const finishGeneration = useCallback(async (
     generationId: number,
@@ -160,6 +175,7 @@ export function useSummaryGeneration({
       return;
     }
     activeProcessIdRef.current = null;
+    setSummaryProgress(null);
     setSummaryError(message);
     setSummaryStatus('error');
     toast.error(`Failed to ${isRegeneration ? 'regenerate' : 'generate'} summary`, {
@@ -176,12 +192,15 @@ export function useSummaryGeneration({
     if (!mountedRef.current || visibleMeetingIdRef.current !== meeting.id || generationId !== generationIdRef.current) {
       return;
     }
+    if (pollingResult.status === 'pending' || pollingResult.status === 'processing') {
+      if (pollingResult.progress) setSummaryProgress(pollingResult.progress);
+      return;
+    }
+    setSummaryProgress(null);
     if (pollingResult.status === 'cancelled') {
       let existing: SummaryProcessResponse;
       try {
-        existing = await invokeTauri<SummaryProcessResponse>('api_get_summary', {
-          meetingId: meeting.id,
-        });
+        existing = await readSummary(meeting.id);
       } catch (error) {
         console.error('Failed to reload summary after cancellation:', error);
         await failGeneration(generationId, isRegeneration,
@@ -206,9 +225,7 @@ export function useSummaryGeneration({
       if (isRegeneration) {
         let existing: SummaryProcessResponse;
         try {
-          existing = await invokeTauri<SummaryProcessResponse>('api_get_summary', {
-            meetingId: meeting.id,
-          });
+          existing = await readSummary(meeting.id);
         } catch (error) {
           console.error('Failed to reload previous summary after generation failure:', error);
           await failGeneration(generationId, isRegeneration,
@@ -323,6 +340,7 @@ export function useSummaryGeneration({
 
     const generationId = ++generationIdRef.current;
     activeProcessIdRef.current = null;
+    setSummaryProgress(null);
     setSummaryStatus(isRegeneration ? 'regenerating' : 'processing');
     setSummaryError(null);
 
@@ -350,7 +368,7 @@ export function useSummaryGeneration({
         await Analytics.trackCustomPromptUsed(customPrompt.trim().length);
       }
       toast.info(`${isRegeneration ? 'Regenerating' : 'Generating'} summary...`, {
-        description: `Using ${modelConfig.provider}/${modelConfig.model}`,
+        description: `Using ${modelConfig.model}`,
         duration: 3000,
       });
 
@@ -362,21 +380,17 @@ export function useSummaryGeneration({
         return;
       }
 
-      const result = await invokeTauri<ProcessTranscriptResponse>('api_process_transcript', {
+      const result = await backendFetch<ProcessTranscriptResponse>('/summaries', jsonBody('POST', {
+        meeting_id: meeting.id,
         text: transcriptText,
-        model: modelConfig.provider,
-        modelName: modelConfig.model,
-        meetingId: meeting.id,
-        chunkSize: 40000,
-        overlap: 1000,
-        customPrompt,
-        templateId: selectedTemplate,
-        summaryLanguage,
-      });
+        template_id: selectedTemplate,
+        custom_prompt: customPrompt,
+        summary_language: summaryLanguage,
+      }));
       const processId = result.process_id;
       if (!mountedRef.current || visibleMeetingIdRef.current !== meeting.id) return;
       if (generationId !== generationIdRef.current) {
-        await invokeTauri('api_cancel_summary', { meetingId: meeting.id, processId }).catch(() => {});
+        await cancelSummary(meeting.id, processId).catch(() => {});
         return;
       }
       activeProcessIdRef.current = processId;
@@ -460,35 +474,9 @@ export function useSummaryGeneration({
       return;
     }
 
-    try {
-      if (modelConfig.provider === 'ollama') {
-        const models = await invokeTauri<unknown[]>('get_ollama_models', {
-          endpoint: modelConfig.ollamaEndpoint || null,
-        });
-        if (models.length === 0) {
-          showPreflightError('No Ollama models found. Please download gemma3:1b from Model Settings.');
-          return;
-        }
-      }
-      if (modelConfig.provider === 'builtin-ai') {
-        if (!modelConfig.model) {
-          showPreflightError('No built-in AI model selected. Please select a model in settings.');
-          onOpenModelSettings?.();
-          return;
-        }
-        const isReady = await invokeTauri<boolean>('builtin_ai_is_model_ready', {
-          modelName: modelConfig.model,
-          refresh: true,
-        });
-        if (!isReady) {
-          showPreflightError('Built-in AI model is not ready. Please check model settings.');
-          onOpenModelSettings?.();
-          return;
-        }
-      }
-    } catch (error) {
-      console.error('Failed to validate summary model:', error);
-      showPreflightError('Failed to validate summary model. Please check model settings.');
+    if (!modelConfig.model) {
+      showPreflightError('No LLM model is set up. Add your endpoint and model in Settings.');
+      onOpenModelSettings?.();
       return;
     }
 
@@ -541,10 +529,7 @@ export function useSummaryGeneration({
     }
 
     try {
-      const result = await invokeTauri<CancelSummaryResponse>('api_cancel_summary', {
-        meetingId: meeting.id,
-        processId,
-      });
+      const result = await cancelSummary(meeting.id, processId);
       if (!mountedRef.current || visibleMeetingIdRef.current !== meeting.id || generationId !== generationIdRef.current) {
         return;
       }
@@ -552,6 +537,7 @@ export function useSummaryGeneration({
         generationIdRef.current += 1;
         activeProcessIdRef.current = null;
         stopSummaryPolling(meeting.id, processId);
+        setSummaryProgress(null);
         setSummaryStatus('idle');
         setSummaryError(null);
         await finishGeneration(generationId, 'cancelled');
@@ -580,6 +566,7 @@ export function useSummaryGeneration({
   return {
     summaryStatus,
     summaryError,
+    summaryProgress,
     handleGenerateSummary,
     handleRegenerateSummary,
     handleStopGeneration,

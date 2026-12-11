@@ -38,35 +38,6 @@ pub struct Transcript {
 }
 
 #[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
-pub struct SummaryProcess {
-    pub meeting_id: String,
-    pub status: String,
-    pub created_at: chrono::DateTime<chrono::Utc>,
-    pub updated_at: chrono::DateTime<chrono::Utc>,
-    pub error: Option<String>,
-    pub result: Option<String>, // JSON
-    pub start_time: Option<chrono::DateTime<chrono::Utc>>,
-    pub end_time: Option<chrono::DateTime<chrono::Utc>>,
-    pub chunk_count: i64,
-    pub processing_time: f64,
-    pub metadata: Option<String>, // JSON
-    pub result_backup: Option<String>, // Backup of result before regeneration
-    pub result_backup_timestamp: Option<chrono::DateTime<chrono::Utc>>, // When backup was created
-}
-
-#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
-pub struct TranscriptChunk {
-    pub meeting_id: String,
-    pub meeting_name: Option<String>,
-    pub transcript_text: String,
-    pub model: String,
-    pub model_name: String,
-    pub chunk_size: Option<i64>,
-    pub overlap: Option<i64>,
-    pub created_at: chrono::DateTime<chrono::Utc>,
-}
-
-#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
 pub struct Setting {
     pub id: String,
     pub provider: String,
@@ -74,37 +45,6 @@ pub struct Setting {
     #[sqlx(rename = "whisperModel")]
     #[serde(rename = "whisperModel")]
     pub whisper_model: String,
-    #[sqlx(rename = "groqApiKey")]
-    #[serde(rename = "groqApiKey")]
-    pub groq_api_key: Option<String>,
-    #[sqlx(rename = "openaiApiKey")]
-    #[serde(rename = "openaiApiKey")]
-    pub openai_api_key: Option<String>,
-    #[sqlx(rename = "anthropicApiKey")]
-    #[serde(rename = "anthropicApiKey")]
-    pub anthropic_api_key: Option<String>,
-    #[sqlx(rename = "ollamaApiKey")]
-    #[serde(rename = "ollamaApiKey")]
-    pub ollama_api_key: Option<String>,
-    #[sqlx(rename = "openRouterApiKey")]
-    #[serde(rename = "openRouterApiKey")]
-    pub open_router_api_key: Option<String>,
-    #[sqlx(rename = "ollamaEndpoint")]
-    #[serde(rename = "ollamaEndpoint")]
-    pub ollama_endpoint: Option<String>,
-    /// Custom OpenAI-compatible endpoint configuration stored as JSON
-    #[sqlx(rename = "customOpenAIConfig")]
-    #[serde(rename = "customOpenAIConfig")]
-    pub custom_openai_config: Option<String>,
-}
-
-impl Setting {
-    /// Parse the custom OpenAI config from JSON string
-    pub fn get_custom_openai_config(&self) -> Option<crate::summary::CustomOpenAIConfig> {
-        self.custom_openai_config.as_ref().and_then(|json| {
-            serde_json::from_str(json).ok()
-        })
-    }
 }
 
 #[derive(Debug, Clone, FromRow, Serialize, Deserialize)]

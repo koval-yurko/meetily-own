@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 
-const invokeMock = mock(async () => null);
+const backendFetchMock = mock(async () => null);
 
-mock.module("@tauri-apps/api/core", () => ({
-  invoke: invokeMock,
+mock.module("../../src/services/backendService", () => ({
+  backendFetch: backendFetchMock,
+  jsonBody: (method, body) => ({ method, body: JSON.stringify(body) }),
 }));
 
 function installLocalStorage() {
@@ -55,14 +56,14 @@ describe("summary language local fallback", () => {
   let storageValues;
 
   beforeEach(() => {
-    invokeMock.mockReset();
+    backendFetchMock.mockReset();
     storageValues = installLocalStorage();
   });
 
   test("reads summary language from local fallback when meeting has no folder", async () => {
     const prefs = await import("../../src/lib/summary-language-preferences");
     storageValues.set("summaryLanguageFallback:meeting-1", "fr");
-    invokeMock.mockResolvedValueOnce({
+    backendFetchMock.mockResolvedValueOnce({
       language: null,
       storage: "local_fallback",
     });
@@ -73,9 +74,9 @@ describe("summary language local fallback", () => {
     });
   });
 
-  test("saves summary language locally when command reports no folder", async () => {
+  test("saves summary language locally when the backend reports no folder", async () => {
     const prefs = await import("../../src/lib/summary-language-preferences");
-    invokeMock.mockResolvedValueOnce({
+    backendFetchMock.mockResolvedValueOnce({
       language: null,
       storage: "local_fallback",
     });
@@ -88,12 +89,16 @@ describe("summary language local fallback", () => {
     });
 
     expect(storageValues.get("summaryLanguageFallback:meeting-1")).toBe("es");
+    expect(backendFetchMock.mock.calls[0]).toEqual([
+      "/meetings/meeting-1/summary-language",
+      { method: "PUT", body: '{"summary_language":"es"}' },
+    ]);
   });
 
   test("clears local fallback when Auto is saved for a folderless meeting", async () => {
     const prefs = await import("../../src/lib/summary-language-preferences");
     storageValues.set("summaryLanguageFallback:meeting-1", "de");
-    invokeMock.mockResolvedValueOnce({
+    backendFetchMock.mockResolvedValueOnce({
       language: null,
       storage: "local_fallback",
     });
@@ -110,7 +115,7 @@ describe("summary language local fallback", () => {
 
   test("caches detected language locally when meeting has no folder", async () => {
     const prefs = await import("../../src/lib/summary-language-preferences");
-    invokeMock.mockResolvedValueOnce({
+    backendFetchMock.mockResolvedValueOnce({
       language: null,
       storage: "local_fallback",
     });
@@ -123,7 +128,7 @@ describe("summary language local fallback", () => {
   test("rejects when folderless summary language cannot be persisted locally", async () => {
     const prefs = await import("../../src/lib/summary-language-preferences");
     installFailingLocalStorage();
-    invokeMock.mockResolvedValueOnce({
+    backendFetchMock.mockResolvedValueOnce({
       language: null,
       storage: "local_fallback",
     });

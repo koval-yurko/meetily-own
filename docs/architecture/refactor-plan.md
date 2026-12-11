@@ -273,6 +273,34 @@ Done when:
 - A summary failure (wrong key, no network) shows an error and leaves the transcript unchanged.
 - Onboarding no longer downloads a summary model, and the installer does not contain `llama-helper`.
 
+Status 2026-12-11 (branch `kanban/phase-3-summaries-and-llm-providers-in-t-da350b`): steps 1-6 done.
+
+- Python (`python-backend/src/meetily_backend/`): `llm.py` is the `LLM` interface with 1 adapter, `OpenAICompatLLM` (`/models`, `/chat/completions`, Bearer). It maps errors to the kinds of [Model interfaces section 5](model-interfaces.md#5-errors) and retries `rate_limit`/`transient`/`timeout` after 1, 2 and 4 s. `summary.py` is the port of the Rust summary service: templates (moved from `frontend/src-tauri/templates/` into the package; custom ones in `~/Library/Application Support/Meetily-Own/templates/`), chunking (context size − 300 tokens, `CLAUDE_OCP_CONTEXT_TOKENS` or 100 000), the same prompts, translation or English normalization, and the summary rename of the meeting. A chunk that ends with `finish_reason = "length"` is summarized again in 2 halves. `summary_language.py` keeps the per-meeting summary language in `metadata.json` and detects the transcript language with `langdetect` (it replaces `whatlang`).
+- Not ported: the English cache of the Rust service (it saved 1 LLM call when only the summary language changed).
+- Routes: `POST /summaries` (202, `process_id`), `GET /summaries/{meeting}`, `GET /summaries/{meeting}/events` (SSE: progress per step, then the end state), `POST /summaries/{meeting}/cancel`, `PUT /meetings/{id}/summary`, `GET /templates`, `GET /templates/{id}`, `GET/PUT /meetings/{id}/summary-language`, `GET/PUT /meetings/{id}/detected-summary-language`, `POST /summary-language/detect`, `GET/PUT /settings/llm`, `POST /llm/models`, `POST /llm/test`. Removed: `/settings/api-key/{provider}` and `/settings/custom-openai`; the UI never reads a stored key.
+- Keys: `settings.customOpenAIConfig` keeps the base URL, model and options; the key is in the keychain (`keyring`, service `work.kovalchuk.yurii.meetily-own-preview`, account `llm-api-key`). At start, the sidecar moves an old plain-text custom-openai key to the keychain and clears the key columns of the removed providers. Logs name the error kind, the HTTP status and the settings source (`env` or `settings`), never a key, prompt or transcript text. A job that was running when the sidecar stopped is marked failed at the next start.
+- Frontend: the summary screen subscribes to the SSE stream (`backendEvents()` in `backendService.ts`) instead of polling `api_get_summary` every 5 s, and shows the progress text. Settings → Summary and the new onboarding step 3 "Connect your summary LLM" have Base URL, API key, Model (from `POST /llm/models`), Advanced, "Test connection" and Save. The provider list, Ollama, the built-in model manager and the summary-model download are gone.
+- Rust: deleted `summary/`, `openai/`, `anthropic/`, `groq/`, `openrouter/`, `ollama/`, `repositories/summary.rs`, `repositories/transcript_chunk.rs`, `MeetingsRepository::update_meeting_name`, `api_test_custom_openai_connection` and the internal `api_get_model_config` (analytics reads the provider and model from `settings`). `complete_onboarding` takes no model and writes only the transcription settings; a fresh database gets provider `custom-openai` with no model. Rust no longer writes `summary_processes` or `transcript_chunks`. `llama-helper/` is deleted and removed from the Cargo workspace, `bundle.externalBin`, the CI workflows, the GPU scripts and BUILDING.md.
+- Dev: `scripts/stage-backend-dev.sh` writes a placeholder that loads the repository `.env`, so `CLAUDE_OCP_*` override Settings in `tauri dev` (release builds ignore them).
+
+Verified 2026-12-11 on the dev Mac (macOS 26.6.1, Apple Silicon):
+
+- Tests: `uv run pytest` 34 passed (adapter against a fake OpenAI-compatible server on a real port, SSE job, wrong key, no network, cancel, keychain with an in-memory backend, key move, templates, languages); `cargo test` 185 passed (the summary tests left with the Rust code); `bun test --isolate ./tests` 85 passed.
+- Own endpoint (`CLAUDE_OCP_URL`, model `claude-sonnet-5-5` from `CLAUDE_OCP_MODEL`): "Test connection" listed 15 models and `stream: true` works. The endpoint answers `text/event-stream`, but sends the text in 1 delta at the end, so the screen shows progress per step, not per word. In the dev app, "Regenerate Summary" on a synthetic meeting (Import Audio of `say` speech) made the summary in 4.0 s; the summary title renamed the meeting; the transcript rows did not change; the app log does not contain the key.
+- Failure: with the LLM server stopped, the app showed "Error generating summary" and the toast "The LLM service is not reachable. Check the base URL and the network."; the transcript rows were byte-identical and the previous summary was restored. A wrong key in "Test connection" shows "The LLM service refused the API key. Check the API key in Settings."
+- Settings → Summary saved the base URL and model in `settings` (no key) and the key in the keychain.
+- First launch (`verify-meetily reset-data`): Welcome → Setup Overview → "Let's Go" → "Connect your summary LLM". `models/` stayed 0 B. Step 4 still downloads Parakeet until Phase 4.
+- The frozen sidecar (`scripts/build-backend.sh`) loads the templates, `langdetect` and `keyring`, and answered `/templates`, `/summary-language/detect` and `/llm/test`.
+
+Measured with a local release build signed with the Developer ID (no notarization, no updater artifacts), as in Phases 1 and 2:
+
+| Item | Phase 3 | Phase 2 |
+| --- | --- | --- |
+| DMG | 61.9 MiB (64.9 MB) | 61.1 MiB (64.1 MB) |
+| `Meetily-Own.app` on disk | 133 MB; `meetily-own-backend` is 18.8 MiB (+3.2 MiB: `httpx`, `keyring`, `langdetect` profiles); no `llama-helper` | 138 MB; 15.6 MiB |
+| App start to healthy sidecar | 0.72 s (3 runs: 1.03 s for the first, cold run; 0.72, 0.72 s) | 0.72 s |
+| App quit (AppleScript `quit`, 3 runs) | No `meetily-own-backend` process stays | Same |
+
 ---
 
 ## Phase 4: transcription
