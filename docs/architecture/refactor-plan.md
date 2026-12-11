@@ -166,7 +166,7 @@ Steps:
 1. Make `python-backend/` (new; do not reuse `backend/`). Use FastAPI, uvicorn, `uv`. Add `GET /health` that returns the version, and a `--version` fast path.
 2. Add the start arguments: `--port`, `--token`, `--parent-pid`, `--data-dir`, `--ffmpeg-path`. Bind to `127.0.0.1` only. Check the bearer token on every request. Allow CORS only for the Tauri origins.
 3. Add the parent-PID watchdog: Python exits when the app process stops.
-4. Freeze with PyInstaller as `meetily-backend-<target-triple>`. Add it to `bundle.externalBin` next to `llama-helper` and `ffmpeg`.
+4. Freeze with PyInstaller as `meetily-own-backend-<target-triple>`. Add it to `bundle.externalBin` next to `llama-helper` and `ffmpeg`.
 5. In Rust, add the backend sidecar manager: pick a free port, make a token, start the process, wait for `/health`, restart with backoff after a crash, stop it on exit. Add the `get_backend_url` command.
 6. Add `prepare_for_update`: stop the sidecar before the updater replaces the app bundle.
 7. Dev mode: when `MEETILY_BACKEND_URL` is set, Rust does not start the sidecar. Stage a placeholder binary so that `tauri dev` compiles.
@@ -175,9 +175,30 @@ Steps:
 Done when:
 
 - The installed app on macOS starts the sidecar, and the UI reads `/health` through `get_backend_url`.
-- After the app stops or crashes, no `meetily-backend` process stays.
+- After the app stops or crashes, no `meetily-own-backend` process stays.
 - An update from the previous version installs while the sidecar runs, and macOS does not ask again for Microphone or Screen Recording permission.
 - The app start time and the installer size are measured and written in this document.
+
+Status 2026-12-11 (branch `kanban/phase-1-python-sidecar-skeleton-for-meet-d368a2`): steps 1-8 done.
+
+- `python-backend/`: Python 3.13, `uv`, FastAPI, uvicorn. PyInstaller makes 1 file (`--onefile`), because `bundle.externalBin` takes 1 file per sidecar. The bootloader unpacks Python to `$TMPDIR/_MEI*` at each start and removes it on exit.
+- Change to step 2: the app gives the token in the env var `MEETILY_BACKEND_TOKEN`, not in `--token`. On macOS, every user can read process arguments with `ps`. `--token` stays for manual runs.
+- The watchdog checks the app PID with `kill(pid, 0)` every second. `getppid()` does not work: in the onefile build the parent of Python is the PyInstaller bootloader.
+- Rust starts the sidecar in its own process group, so a stop reaches the bootloader and Python: SIGTERM, then SIGKILL after 3 s. Restart backoff: 1 s, 2 s, 4 s, up to 30 s; back to 1 s after a run of 60 s.
+- Signing: `scripts/build-backend.sh <identity>` passes `--codesign-identity` to PyInstaller, which signs every `.so` and `.dylib` it collects. Tauri signs the binary again with the hardened runtime. `build.yml` then starts the bundled binary and checks `/health`, so a library with a wrong signature fails the build.
+- Dev: `scripts/stage-backend-dev.sh` stages a shell script that runs `python-backend/` with `uv run`. With `MEETILY_BACKEND_URL` (and `MEETILY_BACKEND_TOKEN`) set, the app starts no sidecar. See [BUILDING.md](../BUILDING.md#backend-sidecar-meetily-own-backend).
+
+Measured on the dev Mac (macOS 26.6.1, Apple Silicon) with a local release build signed with the Developer ID (no notarization, no updater artifacts):
+
+| Item | Value |
+| --- | --- |
+| DMG | 61.3 MB; v0.6.12 without the sidecar: 48.1 MB (+13.2 MB) |
+| `Meetily-Own.app` on disk | 138 MB; `meetily-own-backend` is 16 MB of it |
+| App start to healthy sidecar | 0.72 s from the log line "Starting application" to "Backend sidecar is healthy" (3 runs); about 1.0 s from `open` to the open port. The window does not wait for the sidecar |
+| App quit (AppleScript `quit`, 3 runs) | No `meetily-own-backend` process and no `_MEI*` folder stays |
+| App crash (`kill -9` of `meetily-own`) | The watchdog stops the sidecar within 2 s; no `_MEI*` folder stays |
+
+Open: the UI check of `/health` in About (the screen of the dev Mac was locked during the test), and the update test. The update test needs 2 published releases that both contain the sidecar: install release N, publish N+1, install the update while the sidecar runs, then start a recording and check that macOS does not ask for Microphone or Screen Recording again. The signature keeps the same team (4FWU8YBV4X) and bundle ID, so macOS should keep the permissions.
 
 ---
 

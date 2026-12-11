@@ -47,7 +47,7 @@
     <mxCell id="ffmpeg" value="&lt;b&gt;ffmpeg&lt;/b&gt; (command-line tool)&lt;br&gt;encode, merge, import" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="side">
       <mxGeometry x="20" y="35" width="190" height="50" as="geometry"/>
     </mxCell>
-    <mxCell id="pybin" value="&lt;b&gt;meetily-backend-&amp;lt;target-triple&amp;gt;&lt;/b&gt;&lt;br&gt;the Python sidecar binary (replaces llama-helper)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="side">
+    <mxCell id="pybin" value="&lt;b&gt;meetily-own-backend-&amp;lt;target-triple&amp;gt;&lt;/b&gt;&lt;br&gt;the Python sidecar binary (replaces llama-helper)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="side">
       <mxGeometry x="250" y="35" width="300" height="50" as="geometry"/>
     </mxCell>
     <mxCell id="osaudio" value="&lt;b&gt;OS audio&lt;/b&gt;&lt;br&gt;microphone + system&lt;br&gt;(CoreAudio, macOS only)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1">

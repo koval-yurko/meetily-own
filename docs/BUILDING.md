@@ -46,6 +46,26 @@ These commands build the helper without an explicit GPU backend. Its optional ac
 
 These paths assume an ordinary native-host workspace build. With a custom Cargo output directory or cross-compilation, copy from the actual configured output and use the actual build target as the suffix instead of the `rustc` host.
 
+### Backend sidecar (`meetily-own-backend`)
+
+The app also bundles the Python backend sidecar from `python-backend/` (Python 3.13, `uv`). Tauri needs `frontend/src-tauri/binaries/meetily-own-backend-<host-triple>` before it compiles. Stage it with 1 of these commands from the repository root:
+
+| Command | Result |
+| --- | --- |
+| `scripts/stage-backend-dev.sh` | A small shell script that runs `python-backend/` from source with `uv run`. Use it for `tauri dev`. Do not use it for a release build |
+| `scripts/build-backend.sh [codesign-identity]` | The PyInstaller binary, the same as the release. With an identity, PyInstaller signs every `.so` and `.dylib` inside it |
+
+The app starts the sidecar on a free port on `127.0.0.1`, gives it a random token in `MEETILY_BACKEND_TOKEN`, and stops it on exit. To run the backend yourself (for example with a debugger), start it and set the same values for the app:
+
+```bash
+cd python-backend
+MEETILY_BACKEND_TOKEN=dev uv run meetily-own-backend --port 5170
+# in a second shell, from frontend/:
+MEETILY_BACKEND_URL=http://127.0.0.1:5170 MEETILY_BACKEND_TOKEN=dev pnpm run tauri:dev
+```
+
+When `MEETILY_BACKEND_URL` is set, the app does not start the sidecar. Run the backend tests with `uv run pytest` in `python-backend/`.
+
 After staging the helper, run application commands from `frontend/` with dependencies installed:
 
 | Command | Purpose |

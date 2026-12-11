@@ -136,14 +136,14 @@ This is the lowest-risk first step and the natural phase 1 of option B.
 
 - Project: `python-backend/` (new; do not revive `backend/` in place, it has Docker and whisper-server files that do not apply).
 - Stack: FastAPI + uvicorn, `uv` for dependencies, `pydantic` models.
-- Start: `meetily-backend --port <port> --data-dir <app data dir> --token <random>`.
+- Start: `meetily-own-backend --port <port> --data-dir <app data dir> --token <random>`.
 - Bind to `127.0.0.1` only. Require the random token on every request (header `Authorization: Bearer`). Restrict CORS to the Tauri origin (`tauri://localhost`, `http://tauri.localhost` on Windows, the dev server URL in dev).
 - Endpoints: `GET /health`, meetings CRUD, `POST /summaries`, `WS /transcribe` (audio in, segments out), model management with progress over SSE or WebSocket.
 
 ### 5.2 Packaging
 
 - Freeze with PyInstaller (`--onedir` starts faster than `--onefile`; `--onefile` is simpler to list in `externalBin`).
-- Name the output with the target triple, for example `meetily-backend-aarch64-apple-darwin`, and add `binaries/meetily-backend` to `bundle.externalBin`. Tauri picks the right file per platform.
+- Name the output with the target triple, for example `meetily-own-backend-aarch64-apple-darwin`, and add `binaries/meetily-own-backend` to `bundle.externalBin`. Tauri picks the right file per platform.
 - Add a build step next to the existing `llama-helper` staging (see `docs/BUILDING.md#first-run-sidecar-setup`).
 - GPU today (Rust app): Whisper runs through `whisper.cpp` (`whisper-rs`). Release builds use Metal + CoreML on macOS and Vulkan on Windows (`.github/workflows/build-windows.yml`); Linux uses Vulkan or OpenBLAS (CPU) depending on the workflow. CUDA is only for users who build from source with `--features cuda`. Parakeet runs on CPU only (`CPUExecutionProvider` in `parakeet_engine/model.rs`). So the shipped app has no NVIDIA libraries today.
 - Model weights are never in the binary. They are downloaded to the app data folder, as today.
