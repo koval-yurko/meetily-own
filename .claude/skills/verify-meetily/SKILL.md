@@ -26,14 +26,14 @@ $C launch              # default timeout 1800 s; a cold Rust build takes 10-20 m
 ```
 
 `launch` does the following:
-1. It refuses to start if a `meetily` process or port 3118 is already in use.
+1. It refuses to start if a `meetily-own` process or port 3118 is already in use.
 2. It starts `pnpm dev`, then requests `/`, `/settings`, `/meeting-details` and `/notes` until Next.js has compiled them.
 3. It runs `pnpm tauri dev` with `beforeDevCommand` disabled and the GPU feature from `scripts/auto-detect-gpu.js` (`coreml` on Apple Silicon).
 
 All of these processes are in 1 process group of their own. The script records the group's pid in `/tmp/meetily-verify/state/launcher.pid`, and the live log goes to `/tmp/meetily-verify/state/app.log`.
 
 Ready means all of these are true:
-- The `meetily` window exists.
+- The `Meetily-Own` window exists.
 - At least 1 labeled web button is visible.
 - There is no "Unhandled Runtime Error" overlay.
 
@@ -60,7 +60,7 @@ It also prints the number of labeled buttons, the branch and HEAD, and the datab
 | `$C set AXTextField "<label>" "<value>"` | Sets the value of a text field. |
 | `$C type "<text>"` / `$C key <keycode>` | Sends keystrokes to the focused element. |
 | `$C wait-for "<text>" [timeout]` | Polls the tree until the text appears. Use it instead of `sleep`. |
-| `$C db "<sql>"` | Runs a read-only query on `~/Library/Application Support/com.meetily.ai/meeting_minutes.sqlite`. |
+| `$C db "<sql>"` | Runs a read-only query on `~/Library/Application Support/work.kovalchuk.yurii.meetily-own-preview/meeting_minutes.sqlite`. |
 | `$C logs [n]` | Prints the end of the app log. |
 
 The tree walker is `scripts/ax.js` (JXA). AppleScript `entire contents` returns 0 elements for the WKWebView, so do not use it.
@@ -77,7 +77,7 @@ Proof standards:
 - Also check side effects that the screen does not show:
   - `onboarding-status.json`
   - database rows (`$C db`)
-  - recording files in `~/Movies/meetily-recordings/<meeting>/` (`audio.mp4`, `transcripts.json`, `metadata.json`)
+  - recording files in `~/Movies/meetily-own-recordings/<meeting>/` (`audio.mp4`, `transcripts.json`, `metadata.json`)
   - log lines
 - Use only real user paths: clicks and the tray menu. Never `invoke()` a Tauri command to get past a step.
 - Use synthetic audio only (for example `say -o /tmp/x.aiff "..."`). Never use private meetings.
@@ -88,15 +88,15 @@ Proof standards:
 $C stop
 ```
 
-`stop` sends TERM, then KILL, to our process group only. It never kills by process name. If another `meetily` process is still running, `stop` warns and leaves it alone.
+`stop` sends TERM, then KILL, to our process group only. It never kills by process name. If another `meetily-own` process is still running, `stop` warns and leaves it alone.
 
 Evidence stays in `/tmp/meetily-verify/evidence`. Earlier data dirs stay in `/tmp/meetily-verify/data-backup-*`. To return to the user's previous state, `stop`, then move the data dir back by hand.
 
 ## Isolation (read before running)
 
-- **Only 1 instance can run.** The app uses `tauri-plugin-single-instance`, and the data dir is fixed by the bundle identifier `com.meetily.ai`.
-- **The data dir is not isolated.** The app has no env var or flag that changes the data dir. This is acceptable because the user develops on a different Mac from the one with the installed Meetily. Still, `launch` refuses to run beside another `meetily` process. `reset-data` only moves data aside.
-- **Never press "Let's Go" in onboarding.** It starts downloading about 670 MB (Parakeet) and 1.2–2.6 GB (summary model). The user decided that no models are installed: the refactor replaces local models with external STT and LLM services (`docs/architecture/system-design.md` section 9). If a run started a download by mistake, `stop`, then delete `~/Library/Application Support/com.meetily.ai/models/*` and report it.
+- **Only 1 instance can run.** The app uses `tauri-plugin-single-instance`, and the data dir is fixed by the bundle identifier `work.kovalchuk.yurii.meetily-own-preview`.
+- **The data dir is not isolated.** The app has no env var or flag that changes the data dir. This is acceptable because the user develops on a different Mac from the one with the installed Meetily. Still, `launch` refuses to run beside another `meetily-own` process. `reset-data` only moves data aside.
+- **Never press "Let's Go" in onboarding.** It starts downloading about 670 MB (Parakeet) and 1.2–2.6 GB (summary model). The user decided that no models are installed: the refactor replaces local models with external STT and LLM services (`docs/architecture/system-design.md` section 9). If a run started a download by mistake, `stop`, then delete `~/Library/Application Support/work.kovalchuk.yurii.meetily-own-preview/models/*` and report it.
 
 ## Helpers
 

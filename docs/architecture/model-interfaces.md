@@ -266,7 +266,7 @@ Logs record the kind, the service name, the HTTP status or close code and the ti
 
 ## 7. Settings
 
-Stored by `services/providers`. URLs and names go in the `settings` table. Keys go in the macOS keychain (service name `com.meetily.ai`).
+Stored by `services/providers`. URLs and names go in the `settings` table. Keys go in the macOS keychain (service name `work.kovalchuk.yurii.meetily-own-preview`).
 
 | Setting | Live STT | Batch STT | LLM |
 | --- | --- | --- | --- |

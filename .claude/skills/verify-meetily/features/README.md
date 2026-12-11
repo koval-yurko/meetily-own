@@ -20,7 +20,7 @@ This map is the source for verifying Meetily's user-facing behavior. Read this i
 ## Proof and skip reporting
 
 - Run `$C shot <feature-id>-<step>` before and after each action. The folder holds the window PNG and the AX tree.
-- Confirm a change with a second view: `onboarding-status.json`, `$C db "<sql>"`, files under `~/Movies/meetily-recordings/`, or `$C logs`.
+- Confirm a change with a second view: `onboarding-status.json`, `$C db "<sql>"`, files under `~/Movies/meetily-own-recordings/`, or `$C logs`.
 - Record the feature ID and the entry point (button, sidebar, tray) with each artifact.
 - If a precondition is missing (no model, no permission, no network), report the journey as failed with the reason. Do not use another path and call it verified.
 

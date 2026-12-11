@@ -1,8 +1,8 @@
 {
     "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-    "productName": "meetily",
+    "productName": "Meetily-Own",
     "version": "0.6.0",
-    "identifier": "com.meetily.ai",
+    "identifier": "work.kovalchuk.yurii.meetily-own-preview",
     "build": {
         "frontendDist": "../out",
         "devUrl": "http://localhost:3118",
@@ -12,7 +12,7 @@
     "app": {
         "windows": [
             {
-                "title": "meetily",
+                "title": "Meetily-Own",
                 "width": 1100,
                 "height": 700,
                 "preventOverflow": true,

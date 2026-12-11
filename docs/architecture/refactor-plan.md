@@ -53,16 +53,17 @@ Do these before Phase 0. Items marked **decision** need the owner.
 
 | # | Item | Why | Status |
 | --- | --- | --- | --- |
-| 1 | Commit and push the design documents and the `verify-meetily` skill. Merge them to `master` | Every phase card starts from `master` and reads these documents | Open |
+| 1 | Commit and push the design documents and the `verify-meetily` skill. Merge them to `master` | Every phase card starts from `master` and reads these documents | Done 2026-12-09 (PR #1) |
 | 2 | ~~Decision: which platforms~~ **Decided: macOS only (Apple Silicon)** | Windows and Linux builds, workflows and platform code are removed (Phase 0.1 and Phase 5) | Done 2026-12-06 |
 | 3 | ~~Decision: upstream sync~~ **Decided: no upstream sync; full refactor** | No phase needs to keep upstream merges easy | Done 2026-12-06 |
 | 4 | Run the test baseline on the dev Mac: `cargo test` in `frontend/src-tauri` and the bun tests in `frontend/tests`. Write down failures that exist today | A phase must not be blamed for old failures | Done 2026-12-08, see [Test baseline](#test-baseline) |
-| 5 | ~~Use GitHub-hosted runners~~ **Decided 2026-12-10: the macOS release build runs on a self-hosted runner on the owner's Mac (`meetily-mac`), the same setup as `mastra-factory`.** The repository stays **public**, so a job-started hook, `if:` guards and the GitHub settings refuse every job that is not the owner's `release.yml` on `master`. The other jobs stay on GitHub-hosted runners. See [actions-runner/README.md](../../actions-runner/README.md) | Phase 0 builds on every commit to `master` | Open: register the runner, apply the GitHub settings |
-| 6 | Make the updater signing key pair, and store it as GitHub secrets and in a password manager | Phase 0 step 0.2 | Open |
-| 7 | ~~Decision: Apple Developer certificate~~ **Decided 2026-12-10: the owner's Developer ID Application certificate (team `4FWU8YBV4X`) + notarization**, see Phase 0 step 0.2.5. Rejected: the self-signed certificate from 2026-12-06 | With an ad-hoc signature every build has a new identity, so macOS can ask again for Microphone and Screen Recording permission after each update. A Developer ID keeps 1 identity, and notarization removes the Gatekeeper warning on the first install | Done 2026-12-10: 6 secrets added |
+| 5 | ~~Use GitHub-hosted runners~~ **Decided 2026-12-10: the macOS release build runs on a self-hosted runner on the owner's Mac (`meetily-mac`), the same setup as `mastra-factory`.** The repository stays **public**, so a job-started hook, `if:` guards and the GitHub settings refuse every job that is not the owner's `release.yml` on `master`. The other jobs stay on GitHub-hosted runners. See [actions-runner/README.md](../../actions-runner/README.md) | Phase 0 builds on every commit to `master` | Done 2026-12-11: runner `meetily-mac` works; Release runs on `master` pass |
+| 6 | Make the updater signing key pair, and store it as GitHub secrets and in a password manager | Phase 0 step 0.2 | Done 2026-12-10: key `B12D4828ACA26AD0`, secrets added (PR #2) |
+| 7 | ~~Decision: Apple Developer certificate~~ **Decided 2026-12-10: the owner's Developer ID Application certificate (team `4FWU8YBV4X`) + notarization**, see Phase 0 step 0.2.5. Rejected: the self-signed certificate from 2026-12-06 | With an ad-hoc signature every build has a new identity, so macOS can ask again for Microphone and Screen Recording permission after each update. A Developer ID keeps 1 identity, and notarization removes the Gatekeeper warning on the first install | Done 2026-12-10: 6 secrets added. Changed 2026-12-11: the build does not notarize; notarization is an optional job after the release |
 | 8 | Service access in a local `.env` made from [`.env.example`](../../.env.example) (`.env` is git-ignored). Services are fixed (2026-12-08): STT-B Whisper turbo and the own LLM endpoint. Have: `STT_STREAM_API_KEY` (gateway), `CLAUDE_OCP_URL`, `CLAUDE_OCP_KEY`. All 3 tested on 2026-12-08 (live, batch and LLM) | Phase 3 needs the LLM, Phase 4 the live STT. See [Model interfaces sections 9 and 10](model-interfaces.md#9-local-env-variables) | Done 2026-12-08 |
-| 9 | Pick the Python version (3.12 is installed through `uv`) and the sidecar project layout (`python-backend/`) | Phase 1 freezes it with PyInstaller. PyInstaller support for new Python versions comes later | Open |
-| 10 | Plan 1 Kanban card for each phase, each with its own branch and done-when checks from this plan | Small reviewable changes; each phase ships alone (rule 1) | Open |
+| 9 | ~~Pick the Python version~~ **Decided 2026-12-10: Python 3.13**, project layout `python-backend/` | Phase 1 freezes it with PyInstaller. PyInstaller support for new Python versions comes later | Done 2026-12-10 |
+| 10 | Plan 1 Kanban card for each phase, each with its own branch and done-when checks from this plan | Small reviewable changes; each phase ships alone (rule 1) | Decided 2026-12-10: 1 card per phase, starting with Phase 1 |
+| 11 | ~~Decision: app name~~ **Decided 2026-12-11: rename the app to Meetily-Own** so it installs next to the upstream Meetily without conflicts. Bundle identifier `work.kovalchuk.yurii.meetily-own-preview`, `Meetily-Own.app`, process `meetily-own`, recordings in `~/Movies/meetily-own-recordings`. Meetily-Own starts with empty data; it copies nothing from `com.meetily.ai` | The upstream app and this app must not share the app bundle, data dir, WebView storage, macOS permissions or recordings folder | Done 2026-12-11 (branch `rename-meetily-own`) |
 
 Ready before this card: the toolchain on the dev Mac (cargo, cmake, pnpm, `llama-helper` staged), the [verify-meetily](../../.claude/skills/verify-meetily/SKILL.md) skill, draw.io for the diagrams, and the [model interfaces](model-interfaces.md).
 
@@ -116,6 +117,8 @@ Status 2026-12-09: steps 1-6 done on the dev Mac. `pnpm install --frozen-lockfil
 
 ### 0.2 Own update channel and auto-release
 
+Status 2026-12-11: steps 1-6 are on `master` (PRs #2-#5). Tests run with `bun test --isolate`, because the test files leak globals into each other. The release build runs on the self-hosted runner `meetily-mac` and signs with the Developer ID. Release v0.6.11 is published with a valid `latest.json` (`darwin-aarch64`). Notarization is off in the build; an optional job after the release notarizes when the repository variable `NOTARIZE_AFTER_RELEASE` is `true`. Not verified yet: an update from an installed older build.
+
 Steps:
 
 1. Make an updater key pair with `pnpm tauri signer generate`. Add `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` to the GitHub secrets. Keep a backup of the key in a password manager.
@@ -137,6 +140,20 @@ Done when:
 - A commit to `master` makes a published release with a valid `latest.json`.
 - An installed older build of the fork finds the update, installs it and restarts.
 - A commit with only documentation does not make a release.
+
+### 0.3 Rename to Meetily-Own and a new README (docs only for the README)
+
+Steps:
+
+1. Rename the app so it installs next to the upstream Meetily: see item 11 in [Before you start](#3-before-you-start).
+2. Replace the root `README.md`: say that this is a fork of [Meetily](https://github.com/Zackriya-Solutions/meetily), why the fork exists, and how to install it. Keep only the "Key Features in Action" section from the old README. Keep the MIT credit to the original project.
+
+Done when:
+
+- `README.md` names the original project and the reasons for the fork, and has no upstream download, PRO or community links outside the credit.
+- Its local links resolve.
+
+Status 2026-12-11: done in PR #6.
 
 ---
 
