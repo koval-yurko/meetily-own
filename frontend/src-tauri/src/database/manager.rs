@@ -155,13 +155,21 @@ impl DatabaseManager {
 
         // Copy legacy database to app data directory as meeting_minutes.db
         let target_legacy_path = app_data_dir.join("meeting_minutes.db");
-        log::info!(
-            "Copying legacy database from {} to {}",
-            legacy_db_path,
-            target_legacy_path.display()
+        // check_default_legacy_database returns this same path: a copy onto itself truncates the file to 0 bytes.
+        let same_file = matches!(
+            (fs::canonicalize(legacy_db_path), fs::canonicalize(&target_legacy_path)),
+            (Ok(a), Ok(b)) if a == b
         );
-
-        fs::copy(legacy_db_path, &target_legacy_path).map_err(|e| sqlx::Error::Io(e))?;
+        if same_file {
+            log::info!("Legacy database is already at {}", target_legacy_path.display());
+        } else {
+            log::info!(
+                "Copying legacy database from {} to {}",
+                legacy_db_path,
+                target_legacy_path.display()
+            );
+            fs::copy(legacy_db_path, &target_legacy_path).map_err(|e| sqlx::Error::Io(e))?;
+        }
 
         // Now use the standard initialization which will detect and migrate the legacy db
         Self::new_from_app_handle(app_handle).await

@@ -242,6 +242,8 @@ Verified 2026-12-11 on the dev Mac (macOS 26.6.1, Apple Silicon):
 - A copy of the owner's database from the previous version (10 migrations applied by sqlx, 2 meetings) opened through the Python API with no change, and both meetings showed.
 - In the dev app ([verify-meetily meetings](../../.claude/skills/verify-meetily/features/meetings.md)): the 2 old meetings showed; a synthetic recording created a meeting with 2 segments through `POST /meetings`; search found it; "Copy transcript" returned the Markdown export; rename and delete changed the row (checked in SQLite); Settings loaded.
 - The signed release build showed the same meetings and stopped its sidecar on quit.
+- First launch (`verify-meetily reset-data`, dev app, onboarding not started): Rust created an empty `meeting_minutes.sqlite`, then `POST /database/migrate` applied all 10 migrations (same checksums as sqlx), and Rust wrote the default `settings` and `transcript_settings` rows with no error. `models/` stayed empty.
+- Legacy import: a data dir with only an old `meeting_minutes.db` (2 migrations, 1 meeting). The run found a bug older than Phase 2: `check_default_legacy_database` returns `<data-dir>/meeting_minutes.db`, and `import_legacy_database` copied that file onto itself, which truncated it to 0 bytes and lost the data. Fixed: the copy is skipped when source and target are the same file. After the fix, the meeting and its transcript were in the new `.sqlite`, and Python applied the other 8 migrations.
 
 Measured with a local release build signed with the Developer ID (no notarization, no updater artifacts), as in Phase 1:
 
