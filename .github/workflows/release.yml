@@ -46,7 +46,9 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       # shortcut: frontend bun tests only; cargo test needs a macOS runner and FFmpeg. Add it when macOS runner time allows.
-      - uses: astral-sh/setup-uv@v6
+      - name: Setup uv
+        # Not astral-sh/setup-uv: the repo allows only listed actions.
+        run: pipx install uv
 
       - name: Python backend tests
         working-directory: python-backend

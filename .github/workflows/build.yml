@@ -663,8 +663,9 @@ jobs:
           ls -la frontend/src-tauri/binaries/
 
       - name: Setup uv (Python backend sidecar)
+        # Not astral-sh/setup-uv: the repo allows only listed actions (guard for the self-hosted runner).
         if: contains(inputs.platform, 'macos')
-        uses: astral-sh/setup-uv@v6
+        run: command -v uv || brew install uv
 
       - name: Build Python backend sidecar (macOS)
         # PyInstaller signs every .so and .dylib it collects with the app's Developer ID; without it, macOS library validation refuses them.
