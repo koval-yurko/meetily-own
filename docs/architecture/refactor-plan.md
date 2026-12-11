@@ -200,6 +200,8 @@ Measured on the dev Mac (macOS 26.6.1, Apple Silicon) with a local release build
 
 UI check 2026-12-11: in the bundled release build, Settings → About shows "Backend: v0.6.0", read from `/health` through `get_backend_url`.
 
+CI check 2026-12-11: Build Test run 48744580152 (GitHub-hosted macOS, Developer ID) built and signed the sidecar, built the app, and the bundled sidecar passed `codesign --verify` and answered `/health`. The repo allows only listed actions, so the workflows install `uv` with Homebrew (macOS) and `pipx` (Ubuntu), not with `astral-sh/setup-uv`.
+
 Open: the update test. The update test needs 2 published releases that both contain the sidecar: install release N, publish N+1, install the update while the sidecar runs, then start a recording and check that macOS does not ask for Microphone or Screen Recording again. The signature keeps the same team (4FWU8YBV4X) and bundle ID, so macOS should keep the permissions.
 
 ---
