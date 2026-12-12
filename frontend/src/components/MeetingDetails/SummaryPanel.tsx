@@ -38,7 +38,7 @@ interface SummaryPanelProps {
   summaryStatus: 'idle' | 'processing' | 'summarizing' | 'regenerating' | 'completed' | 'error';
   transcripts: Transcript[];
   modelConfig: ModelConfig;
-  onGenerateSummary: (customPrompt: string) => Promise<void>;
+  onGenerateSummary: (customPrompt: string, isRegeneration?: boolean) => Promise<void>;
   onStopGeneration: () => void;
   customPrompt: string;
   onSaveSummary: (summary: MeetingSummary) => Promise<void>;

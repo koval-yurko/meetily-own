@@ -22,7 +22,7 @@ import { useState, useEffect, ReactNode } from 'react';
 
 interface SummaryGeneratorButtonGroupProps {
   languageSlot?: ReactNode;
-  onGenerateSummary: (customPrompt: string) => Promise<void>;
+  onGenerateSummary: (customPrompt: string, isRegeneration?: boolean) => Promise<void>;
   onStopGeneration: () => void;
   customPrompt: string;
   summaryStatus: 'idle' | 'processing' | 'summarizing' | 'regenerating' | 'completed' | 'error';
@@ -98,7 +98,7 @@ export function SummaryGeneratorButtonGroup({
           className="bg-gradient-to-r from-blue-50 to-purple-50 hover:from-blue-100 hover:to-purple-100 border-blue-200 px-3 gap-2"
           onClick={() => {
             Analytics.trackButtonClick('generate_summary', 'meeting_details');
-            void onGenerateSummary(customPrompt);
+            void onGenerateSummary(customPrompt, hasSummary);
           }}
           disabled={isModelConfigLoading}
           title={

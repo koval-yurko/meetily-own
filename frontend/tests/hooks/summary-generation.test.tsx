@@ -297,6 +297,18 @@ describe('summary state restored when returning to a meeting', () => {
     expect(openStreams()).toHaveLength(0);
   });
 
+  test('a failed regeneration from the toolbar restores the previous summary instead of an error', async () => {
+    await show(response({ status: 'completed', data: { markdown: 'Previous summary' } }));
+    await act(async () => state.handleGenerateSummary('', true));
+    expect(state.summaryStatus).toBe('regenerating');
+    getSummary = async () => response({ status: 'failed', error: 'LLM down', data: { markdown: 'Previous summary' } });
+    await emit(response({ status: 'failed', error: 'LLM down' }));
+    expect(state.summaryStatus).toBe('completed');
+    expect(state.summaryError).toBeNull();
+    expect(text()).toContain('Previous summary');
+    expect(notify).toHaveBeenCalledWith('Failed to regenerate summary', { description: 'LLM down. Your previous summary has been restored.' });
+  });
+
   test('a cancelled generation restores the saved summary', async () => {
     await show(response({ data: { markdown: 'Previous summary' } }));
     getSummary = async () => response({ status: 'cancelled', data: { markdown: 'Previous summary' } });
