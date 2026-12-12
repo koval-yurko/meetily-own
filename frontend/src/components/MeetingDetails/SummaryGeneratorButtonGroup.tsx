@@ -1,6 +1,6 @@
 "use client";
 
-import { ModelConfig, ModelSettingsModal } from '@/components/ModelSettingsModal';
+import { ModelSettingsModal } from '@/components/ModelSettingsModal';
 import {
   Dialog,
   DialogContent,
@@ -22,10 +22,7 @@ import { useState, useEffect, ReactNode } from 'react';
 
 interface SummaryGeneratorButtonGroupProps {
   languageSlot?: ReactNode;
-  modelConfig: ModelConfig;
-  setModelConfig: (config: ModelConfig | ((prev: ModelConfig) => ModelConfig)) => void;
-  onSaveModelConfig: (config?: ModelConfig) => Promise<void>;
-  onGenerateSummary: (customPrompt: string) => Promise<void>;
+  onGenerateSummary: (customPrompt: string, isRegeneration?: boolean) => Promise<void>;
   onStopGeneration: () => void;
   customPrompt: string;
   summaryStatus: 'idle' | 'processing' | 'summarizing' | 'regenerating' | 'completed' | 'error';
@@ -39,9 +36,6 @@ interface SummaryGeneratorButtonGroupProps {
 }
 
 export function SummaryGeneratorButtonGroup({
-  modelConfig,
-  setModelConfig,
-  onSaveModelConfig,
   onGenerateSummary,
   onStopGeneration,
   customPrompt,
@@ -104,7 +98,7 @@ export function SummaryGeneratorButtonGroup({
           className="bg-gradient-to-r from-blue-50 to-purple-50 hover:from-blue-100 hover:to-purple-100 border-blue-200 px-3 gap-2"
           onClick={() => {
             Analytics.trackButtonClick('generate_summary', 'meeting_details');
-            void onGenerateSummary(customPrompt);
+            void onGenerateSummary(customPrompt, hasSummary);
           }}
           disabled={isModelConfigLoading}
           title={
@@ -147,16 +141,7 @@ export function SummaryGeneratorButtonGroup({
           <VisuallyHidden>
             <DialogTitle>Model Settings</DialogTitle>
           </VisuallyHidden>
-          <ModelSettingsModal
-            onSave={async (config) => {
-              await onSaveModelConfig(config);
-              setSettingsDialogOpen(false);
-            }}
-            modelConfig={modelConfig}
-            setModelConfig={setModelConfig}
-            skipInitialFetch={true}
-            layout="dialog"
-          />
+          <ModelSettingsModal onSave={() => setSettingsDialogOpen(false)} layout="dialog" />
         </DialogContent>
       </Dialog>
 

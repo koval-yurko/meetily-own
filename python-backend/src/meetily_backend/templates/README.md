@@ -45,12 +45,7 @@ Each template JSON file follows this schema:
 
 ## Custom Templates
 
-Users can add custom templates to the application data directory:
-
-- **macOS**: `~/Library/Application Support/Meetily/templates/`
-- **Windows**: `%APPDATA%\Meetily\templates\`
-- **Linux**: `~/.config/Meetily/templates/`
-
+Users can add custom templates in `~/Library/Application Support/Meetily-Own/templates/`.
 Custom templates override built-in templates with the same filename.
 
 ## Template Fields
@@ -69,18 +64,4 @@ Custom templates override built-in templates with the same filename.
 
 ## Usage in Code
 
-Templates are loaded using the `templates` module:
-
-```rust
-use crate::summary::templates;
-
-// Get a specific template
-let template = templates::get_template("daily_standup")?;
-
-// List available templates
-let available = templates::list_templates();
-
-// Validate custom template JSON
-let custom_json = std::fs::read_to_string("custom.json")?;
-let validated = templates::validate_template(&custom_json)?;
-```
+`summary.py` in the Python sidecar loads them: `GET /templates` lists them, `GET /templates/{id}` gives the section titles, and `POST /summaries` takes a `template_id`. The PyInstaller build (`scripts/build-backend.sh`) bundles this folder.

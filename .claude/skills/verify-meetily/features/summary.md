@@ -1,34 +1,36 @@
 # Generate a summary
 
-On a meeting's details page, a user generates an AI summary of the transcript with the selected provider. Without an API key, this works with the built-in offline model (downloaded in onboarding) or with Ollama on localhost.
+On a meeting's details page, a user generates an AI summary of the transcript. Since Phase 3 the Python sidecar makes it: it calls 1 OpenAI-compatible LLM (base URL, API key in the macOS keychain, model) and sends progress to the screen through Server-Sent Events (`GET /summaries/<meeting>/events`). There is no built-in model and no Ollama.
 
 ## Sub-features
 
-- `summary-generate`: the "Generate Summary" button (title "Generate AI Summary") starts a summary. Success shows the toast "Summary generated successfully!".
+- `summary-llm-settings`: Settings → "Summary" tab → "Summary Model Configuration": "Base URL", "API key", "Model" (list from `GET <base>/models`, "Refresh the model list"), "Advanced", "Test connection", "Save". The same form is onboarding step 3 ("Connect your summary LLM").
+- `summary-generate`: the "Generate Summary" button starts a summary. Success shows "Summary completed" and the toast "Summary generated successfully!". The summary title renames the meeting.
+- `summary-error`: a failure (wrong key, no network) shows "Error generating summary" and a toast with the reason. The transcript does not change; a previous summary is restored.
 - `summary-stop`: "Stop summary generation" cancels a running summary.
-- `summary-model`: "AI Model" (title "Summary Settings") opens the "Model Settings" dialog. The providers are "Built-in AI (Offline, No API needed)", Claude, Custom Server (OpenAI), Groq, Ollama, OpenAI and OpenRouter.
-- `summary-regenerate`: after a summary exists, the title changes to "Regenerate AI Summary".
+- `summary-regenerate`: after a summary exists, the button is "Regenerate Summary".
 
 ## How to get to it (user POV)
 
 - Meeting details page → "Summary" region → "Generate Summary".
-- Settings → "Summary" tab, for the default provider.
+- Settings → "Summary" tab, for the LLM settings.
 
 ## Driving it with control-meetily
 
+Proven 2026-12-11 on the dev build (Phase 3) with the fake LLM server, window at 314,129.
+
 Preconditions:
 
-- A meeting with a transcript ([meetings.md](./meetings.md)).
-- An external LLM is configured (after Phase 3: the own OpenAI-compatible endpoint from `CLAUDE_OCP_URL` / `CLAUDE_OCP_KEY` in `.env`). The built-in model is not used on this project.
+- A meeting with transcript rows. Import Audio makes one from synthetic speech: `say -o /tmp/x.aiff "..."`, convert to 16 kHz WAV with `target/debug/ffmpeg`, then `$C click AXButton "Import Audio"`, `$C click AXButton "Select Audio File"`, and in the macOS dialog press Cmd+Shift+G, type the path, Return, Return; then `$C click AXButton "Import"` and `$C wait-for "No Summary Generated Yet" 180`. Import needs the Parakeet model (until Phase 4).
+- An LLM: either the fake server (`cd python-backend && uv run python -c "import sys,uvicorn; sys.path.insert(0,'tests'); from fakes.fake_llm_server import make_app; uvicorn.run(make_app(), port=18999)"`, key `good-key`, model `fake-model`), or the own endpoint from `CLAUDE_OCP_*` in the repository `.env` (the dev placeholder loads it, and it overrides Settings; the form then shows "Development environment variables override these settings").
 
-- **Open the meeting.** Follow `meetings-open`. Then run `$C tree "Summary"`.
-- **Pick the provider.** Run `$C click AXButton "AI Model"` (if the text is hidden, use the title "Summary Settings"). Then run `$C wait-for "Model Settings"`, choose the configured external provider (after Phase 3 this list has no "Built-in AI"), save, and `$C shot summary-model`.
-- **Generate.** Run `$C click AXButton "Generate Summary"`, then `$C wait-for "Summary generated successfully" 600` and `$C shot summary-done`.
-- **Side effects.** `$C db "select status from summary_processes where meeting_id='<id>'"` is complete. The Summary region shows text that refers to the synthetic speech (for example "budget").
+- **Settings.** `$C click AXButton "Settings"`, `$C click AXRadioButton "Summary"`. `$C set AXTextField "Base URL" "<url>"` and `$C set AXTextField "Model" "<model>"` work. The API key is a password field: `set` does not reach React, so click into it (`$C click-at` on the field from `tree`) and `$C type "<key>"`. `$C click AXButton "Test connection"`, `$C wait-for "Connected"`, `$C click AXButton "Save"`, `$C wait-for "saved"`. Check: `$C db "select provider, model, customOpenAIConfig from settings"` has no key; `security find-generic-password -s work.kovalchuk.yurii.meetily-own-preview -a llm-api-key` finds the item (never print it with `-w`).
+- **Generate.** Open the meeting, `$C click AXButton "Generate Summary"`, then `$C wait-for "Summary completed" 120` and `$C shot summary-done`. `$C db "select status from summary_processes where meeting_id='<id>'"` is `completed`.
+- **Error.** Stop the fake server (or save a wrong key), `$C click AXButton "Regenerate Summary"`, `$C wait-for "not reachable" 90` (wrong key: "API key"). Compare `select id, transcript from transcripts where meeting_id='<id>'` before and after: same rows. `summary_processes.result` is the previous summary again.
 
 ## Gotchas
 
-- Not proven yet.
-- The "Generate Summary" text is hidden when the panel is narrow (`@[24rem]`). Then only the title "Generate AI Summary" is in the AX tree.
-- A cloud provider sends the transcript off the machine. Use only synthetic meetings, and use the built-in model or Ollama for verification.
-- The built-in model takes time on CPU. Use a long `wait-for` timeout and check `$C logs` for progress instead of failing early.
+- Do not chain `tree` right after "Generate Summary" in 1 shell command: an AX call during the first SSE events hung once for 2 minutes. Use `wait-for`.
+- The own endpoint gets the transcript. Use only synthetic meetings.
+- A "no network" failure takes about 7 s per LLM call (3 retries: 1, 2 and 4 s).
+- `$C db` falls back to a `query_only` connection while the app holds the WAL files.

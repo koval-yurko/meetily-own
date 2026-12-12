@@ -13,7 +13,7 @@ Feature recipes are in [features/README.md](features/README.md). Read the index,
 
 - `cargo`/`rustc` from the Homebrew `rustup` keg. The script puts `/opt/homebrew/opt/rustup/bin` on PATH itself.
 - `cmake` (whisper.cpp build), Xcode command line tools, Node, `npx`. The script runs pnpm as `npx pnpm@11.22.0` (the `packageManager` pin in `frontend/package.json`) through a shim in `/tmp/meetily-verify/bin`. The dependency overrides are in `frontend/pnpm-workspace.yaml`.
-- `llama-helper` must be staged once: `cargo build -p llama-helper && cp target/debug/llama-helper frontend/src-tauri/binaries/llama-helper-$(rustc -vV | sed -n 's/^host: //p')`. `launch` refuses to start without it.
+- The backend sidecar must be staged once: `scripts/stage-backend-dev.sh` (a placeholder that runs `python-backend/` with `uv run` and loads the repository `.env`). `launch` refuses to start without it.
 - Accessibility permission for the process that runs the agent (System Settings → Privacy & Security → Accessibility). Test: `osascript -e 'tell application "System Events" to count processes'` must not say "not allowed assistive access".
 - Screen Recording permission for `screencapture` (used by `shot`).
 
@@ -111,7 +111,7 @@ Evidence stays in `/tmp/meetily-verify/evidence`. Earlier data dirs stay in `/tm
 
 - **Only 1 instance can run.** The app uses `tauri-plugin-single-instance`, and the data dir is fixed by the bundle identifier `work.kovalchuk.yurii.meetily-own-preview`.
 - **The data dir is not isolated.** The app has no env var or flag that changes the data dir. The dev build and the installed release (`/Applications/Meetily-Own.app`) on this Mac use the same data dir. Still, `launch` refuses to run beside another `meetily-own` process. `reset-data` only moves data aside.
-- **Never press "Let's Go" in onboarding.** It starts downloading about 670 MB (Parakeet) and 1.2–2.6 GB (summary model). The user decided that no models are installed: the refactor replaces local models with external STT and LLM services (`docs/architecture/system-design.md` section 9). If a run started a download by mistake, `stop`, then delete `~/Library/Application Support/work.kovalchuk.yurii.meetily-own-preview/models/*` and report it.
+- **Never go past onboarding step 3 ("Connect your summary LLM").** Since Phase 3, "Let's Go" only opens that step, and no summary model exists any more. Leaving step 3 (Save or "Skip, set up later in Settings") opens step 4, which starts the Parakeet download (about 670 MB) until Phase 4. The user decided that no models are installed: the refactor replaces local models with external STT and LLM services (`docs/architecture/system-design.md` section 9). If a run started a download by mistake, `stop`, then delete `~/Library/Application Support/work.kovalchuk.yurii.meetily-own-preview/models/*` and report it.
 
 ## Helpers
 

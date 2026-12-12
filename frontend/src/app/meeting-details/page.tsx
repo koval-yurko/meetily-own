@@ -5,12 +5,11 @@ import { MeetingSummary, SummaryProcessResponse, Transcript } from "@/types";
 import PageContent from "./page-content";
 import { useRouter, useSearchParams } from "next/navigation";
 import Analytics from "@/lib/analytics";
-import { invoke } from "@tauri-apps/api/core";
 import { LoaderIcon } from "lucide-react";
 import { useConfig } from "@/contexts/ConfigContext";
 import { usePaginatedTranscripts } from "@/hooks/usePaginatedTranscripts";
 import { parseSummaryContent } from "@/lib/summary-content";
-import { backendFetch, jsonBody } from '@/services/backendService';
+import { backendFetch } from '@/services/backendService';
 
 interface MeetingDetailsResponse {
   id: string;
@@ -51,20 +50,7 @@ function MeetingDetailsContent() {
     error: transcriptError,
   } = usePaginatedTranscripts({ meetingId: meetingId || '' });
 
-  // Check if gemma3:1b model is available in Ollama
-  const checkForGemmaModel = useCallback(async (): Promise<boolean> => {
-    try {
-      const models = await invoke('get_ollama_models', { endpoint: null }) as any[];
-      const hasGemma = models.some((m: any) => m.name === 'gemma3:1b');
-      console.log('🔍 Checked for gemma3:1b:', hasGemma);
-      return hasGemma;
-    } catch (error) {
-      console.error('❌ Failed to check Ollama models:', error);
-      return false;
-    }
-  }, []);
-
-  // Set up auto-generation - respects DB as source of truth
+  // Auto-generate only when an LLM model is set up
   const setupAutoGeneration = useCallback(async () => {
     if (hasCheckedAutoGen) return; // Only check once
 
@@ -83,41 +69,18 @@ function MeetingDetailsContent() {
     }
 
     try {
-      // Check what's currently in database
-      const currentConfig = await backendFetch('/settings/model') as any;
-
-      // If DB already has a model, use it (never override!)
-      if (currentConfig && currentConfig.model) {
-        console.log('Using existing model from DB:', currentConfig.model);
-        setShouldAutoGenerate(true);
-        setHasCheckedAutoGen(true);
-        return;
-      }
-
-      // DB is empty - check if gemma3:1b exists as fallback
-      const hasGemma = await checkForGemmaModel();
-
-      if (hasGemma) {
-        console.log('💾 DB empty, using gemma3:1b as initial default');
-
-        await backendFetch('/settings/model', jsonBody('PUT', {
-          provider: 'ollama',
-          model: 'gemma3:1b',
-          whisperModel: 'large-v3',
-          apiKey: null,
-          ollamaEndpoint: null,
-        }));
-
+      const llm = await backendFetch<{ model: string | null }>('/settings/llm');
+      if (llm.model) {
         setShouldAutoGenerate(true);
       } else {
-        console.log('⚠️ No model configured and gemma3:1b not found');
+        console.log('No LLM model set up, skipping auto-generation');
       }
     } catch (error) {
       console.error('❌ Failed to setup auto-generation:', error);
     }
 
     setHasCheckedAutoGen(true);
-  }, [hasCheckedAutoGen, checkForGemmaModel, source, isAutoSummary]);
+  }, [hasCheckedAutoGen, source, isAutoSummary]);
 
   // Sync meeting metadata from pagination hook to meeting details state
   useEffect(() => {
@@ -197,9 +160,7 @@ function MeetingDetailsContent() {
     let cancelled = false;
     const fetchMeetingSummary = async () => {
       try {
-        const response = await invoke<SummaryProcessResponse>('api_get_summary', {
-          meetingId,
-        });
+        const response = await backendFetch<SummaryProcessResponse>(`/summaries/${encodeURIComponent(meetingId)}`);
         if (cancelled) return;
         setSummaryResponse(response);
         const summary = parseSummaryContent(response.data);

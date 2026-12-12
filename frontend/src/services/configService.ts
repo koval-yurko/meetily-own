@@ -9,32 +9,51 @@ import { invoke } from '@tauri-apps/api/core';
 import { TranscriptModelProps } from '@/components/TranscriptSettings';
 import { backendFetch, jsonBody } from '@/services/backendService';
 
+/** The summary LLM: one OpenAI-compatible endpoint. The API key stays in the macOS keychain. */
 export interface ModelConfig {
-  provider: 'ollama' | 'groq' | 'claude' | 'openrouter' | 'openai' | 'builtin-ai' | 'custom-openai';
+  provider: 'custom-openai';
   model: string;
-  whisperModel: string;
-  /**
-   * @deprecated Use providerApiKeys from ConfigContext instead.
-   * This field may contain stale data when provider changes without saving.
-   */
+  baseUrl?: string | null;
+  hasApiKey?: boolean;
+  maxTokens?: number | null;
+  temperature?: number | null;
+  topP?: number | null;
+  /** "env" when dev environment variables override the saved settings. */
+  source?: 'settings' | 'env';
+}
+
+export interface LlmSettings {
+  baseUrl: string | null;
+  model: string | null;
+  hasApiKey: boolean;
+  maxTokens: number | null;
+  temperature: number | null;
+  topP: number | null;
+  source: 'settings' | 'env';
+}
+
+/** apiKey omitted or null keeps the stored key, "" deletes it, any other value replaces it. */
+export interface SaveLlmSettings {
+  baseUrl: string;
+  model: string;
   apiKey?: string | null;
-  ollamaEndpoint?: string | null;
-  // Custom OpenAI fields (only populated when provider is 'custom-openai')
-  customOpenAIEndpoint?: string | null;
-  customOpenAIModel?: string | null;
-  customOpenAIApiKey?: string | null;
   maxTokens?: number | null;
   temperature?: number | null;
   topP?: number | null;
 }
 
-export interface CustomOpenAIConfig {
-  endpoint: string;
-  apiKey: string | null;
-  model: string;
-  maxTokens: number | null;
-  temperature: number | null;
-  topP: number | null;
+/** Missing fields fall back to the saved settings and key. */
+export interface LlmConnection {
+  baseUrl?: string;
+  apiKey?: string;
+  model?: string;
+}
+
+export interface LlmTestResult {
+  ok: boolean;
+  kind: 'auth' | 'rate_limit' | 'transient' | 'timeout' | 'bad_request' | 'quota' | null;
+  message: string;
+  streaming: boolean | null;
 }
 
 export interface RecordingPreferences {
@@ -56,12 +75,31 @@ export class ConfigService {
     return backendFetch<TranscriptModelProps>('/settings/transcript');
   }
 
-  /**
-   * Get saved summary model configuration
-   * @returns Promise with { provider, model, whisperModel }
-   */
+  /** Get the saved summary LLM settings (never the API key, only whether one is stored). */
   async getModelConfig(): Promise<ModelConfig> {
-    return backendFetch<ModelConfig>('/settings/model');
+    const llm = await backendFetch<LlmSettings>('/settings/llm');
+    return {
+      provider: 'custom-openai',
+      model: llm.model ?? '',
+      baseUrl: llm.baseUrl,
+      hasApiKey: llm.hasApiKey,
+      maxTokens: llm.maxTokens,
+      temperature: llm.temperature,
+      topP: llm.topP,
+      source: llm.source,
+    };
+  }
+
+  async saveLlmSettings(settings: SaveLlmSettings): Promise<void> {
+    await backendFetch('/settings/llm', jsonBody('PUT', settings));
+  }
+
+  async listLlmModels(connection: LlmConnection): Promise<string[]> {
+    return (await backendFetch<{ models: string[] }>('/llm/models', jsonBody('POST', connection))).models;
+  }
+
+  async testLlmConnection(connection: LlmConnection): Promise<LlmTestResult> {
+    return backendFetch<LlmTestResult>('/llm/test', jsonBody('POST', connection));
   }
 
   /**
@@ -70,49 +108,6 @@ export class ConfigService {
    */
   async getRecordingPreferences(): Promise<RecordingPreferences> {
     return invoke<RecordingPreferences>('get_recording_preferences');
-  }
-
-  /**
-   * Get custom OpenAI configuration
-   * @returns Promise with CustomOpenAIConfig or null if not configured
-   */
-  async getCustomOpenAIConfig(): Promise<CustomOpenAIConfig | null> {
-    return backendFetch<CustomOpenAIConfig | null>('/settings/custom-openai');
-  }
-
-  /**
-   * Save custom OpenAI configuration
-   * @param config - CustomOpenAIConfig to save
-   * @returns Promise with result status
-   */
-  async saveCustomOpenAIConfig(config: CustomOpenAIConfig): Promise<{ status: string; message: string }> {
-    return backendFetch<{ status: string; message: string }>('/settings/custom-openai', jsonBody('PUT', {
-      endpoint: config.endpoint,
-      apiKey: config.apiKey,
-      model: config.model,
-      maxTokens: config.maxTokens,
-      temperature: config.temperature,
-      topP: config.topP,
-    }));
-  }
-
-  /**
-   * Test custom OpenAI connection
-   * @param endpoint - API endpoint URL
-   * @param apiKey - Optional API key
-   * @param model - Model name
-   * @returns Promise with test result
-   */
-  async testCustomOpenAIConnection(
-    endpoint: string,
-    apiKey: string | null,
-    model: string
-  ): Promise<{ status: string; message: string; http_status?: number }> {
-    return invoke<{ status: string; message: string; http_status?: number }>('api_test_custom_openai_connection', {
-      endpoint,
-      apiKey,
-      model,
-    });
   }
 }
 

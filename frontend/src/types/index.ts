@@ -117,6 +117,15 @@ export interface SummaryProcessResponse {
   end: string | null;
   data: unknown | null;
   error: string | null;
+  /** Sent by the summary event stream while the job runs. */
+  progress?: SummaryProgress;
+}
+
+export interface SummaryProgress {
+  stage: string;
+  current: number;
+  total: number;
+  message: string;
 }
 
 // Pagination types for optimized transcript loading

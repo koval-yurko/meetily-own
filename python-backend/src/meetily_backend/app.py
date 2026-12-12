@@ -6,7 +6,7 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from . import __version__, meetings, settings
+from . import __version__, llm_settings, meetings, settings, summary, summary_language
 from .db import Database, DatabaseNotReady
 from .deps import get_db
 
@@ -19,6 +19,13 @@ def create_app(token: str, data_dir: Path | None = None, ffmpeg_path: Path | Non
     app.state.data_dir = data_dir
     app.state.ffmpeg_path = ffmpeg_path
     app.state.db = Database(data_dir)
+    fail_interrupted = summary.setup(app, app.state.db)
+
+    def after_migrate(conn):
+        llm_settings.move_keys_to_keychain(conn)
+        fail_interrupted(conn)
+
+    app.state.db.after_migrate = after_migrate
     try:
         app.state.db.connect().close()  # run the migrations at start when the file exists
     except DatabaseNotReady:
@@ -54,5 +61,8 @@ def create_app(token: str, data_dir: Path | None = None, ffmpeg_path: Path | Non
 
     app.include_router(meetings.router)
     app.include_router(settings.router)
+    app.include_router(llm_settings.router)
+    app.include_router(summary.router)
+    app.include_router(summary_language.router)
 
     return app

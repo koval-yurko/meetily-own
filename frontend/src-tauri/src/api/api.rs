@@ -52,29 +52,11 @@ pub struct UpdateProfileRequest {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-pub struct ModelConfig {
-    pub provider: String,
-    pub model: String,
-    #[serde(rename = "whisperModel")]
-    pub whisper_model: String,
-    #[serde(rename = "apiKey")]
-    pub api_key: Option<String>,
-    #[serde(rename = "ollamaEndpoint")]
-    pub ollama_endpoint: Option<String>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
 pub struct TranscriptConfig {
     pub provider: String,
     pub model: String,
     #[serde(rename = "apiKey")]
     pub api_key: Option<String>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct SaveMeetingSummaryRequest {
-    pub meeting_id: String,
-    pub summary: serde_json::Value,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -324,57 +306,7 @@ pub async fn api_update_profile<R: Runtime>(
     .await
 }
 
-/// Internal reads of the settings for the Rust transcription and recording code (Phases 3-4 move them).
-/// The frontend reads and writes the settings through the Python backend (/settings).
-pub async fn api_get_model_config<R: Runtime>(
-    _app: AppHandle<R>,
-    state: tauri::State<'_, AppState>,
-    _auth_token: Option<String>,
-) -> Result<Option<ModelConfig>, String> {
-    log_info!("api_get_model_config called (native)");
-    let pool = state.db_manager.pool();
-
-    match SettingsRepository::get_model_config(pool).await {
-        Ok(Some(config)) => {
-            log_info!(
-                "Model config loaded; provider={}, model={}, whisper_model={}, endpoint_configured={}",
-                config.provider,
-                config.model,
-                config.whisper_model,
-                config.ollama_endpoint.is_some()
-            );
-            match SettingsRepository::get_api_key(pool, &config.provider).await {
-                Ok(api_key) => {
-                    log_info!("Successfully retrieved model config and API key.");
-                    Ok(Some(ModelConfig {
-                        provider: config.provider,
-                        model: config.model,
-                        whisper_model: config.whisper_model,
-                        api_key,
-                        ollama_endpoint: config.ollama_endpoint,
-                    }))
-                }
-                Err(e) => {
-                    log_error!(
-                        "Failed to get API key for provider {}: {}",
-                        &config.provider,
-                        e
-                    );
-                    Err(e.to_string())
-                }
-            }
-        }
-        Ok(None) => {
-            log_warn!("⚠️ No model config found in database - database may be empty or settings table not initialized");
-            Ok(None)
-        }
-        Err(e) => {
-            log_error!("❌ Failed to get model config from database: {}", e);
-            Err(e.to_string())
-        }
-    }
-}
-
+/// Internal read of the transcript settings for the Rust transcription code (Phase 4 moves it).
 pub async fn api_get_transcript_config<R: Runtime>(
     _app: AppHandle<R>,
     state: tauri::State<'_, AppState>,
@@ -593,126 +525,6 @@ pub async fn open_external_url(url: String) -> Result<(), String> {
     })
     .await
     .map_err(|error| format!("Failed to open URL: {error}"))?
-}
-
-// ===== CUSTOM OPENAI API COMMANDS =====
-
-/// Tests the connection to a custom OpenAI-compatible endpoint
-/// Makes a minimal request to verify the endpoint is reachable and responds correctly
-#[tauri::command]
-pub async fn api_test_custom_openai_connection<R: Runtime>(
-    _app: AppHandle<R>,
-    endpoint: String,
-    api_key: Option<String>,
-    model: String,
-) -> Result<serde_json::Value, String> {
-    let endpoint_origin = url_origin_for_log(&endpoint);
-    log_info!(
-        "Custom OpenAI connection test requested; endpoint_origin={}, model={}",
-        endpoint_origin,
-        model
-    );
-
-    if !endpoint.starts_with("http://") && !endpoint.starts_with("https://") {
-        return Err("Endpoint must start with http:// or https://".to_string());
-    }
-
-    let url = format!("{}/chat/completions", endpoint.trim_end_matches('/'));
-    let test_request = serde_json::json!({
-        "model": model,
-        "messages": [{"role": "user", "content": "Hi"}],
-        "max_tokens": 5
-    });
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(30))
-        .build()
-        .map_err(|error| format!("Failed to create HTTP client: {}", error))?;
-    let mut request = client
-        .post(&url)
-        .header("Content-Type", "application/json")
-        .json(&test_request);
-
-    if let Some(key) = api_key.filter(|key| !key.trim().is_empty()) {
-        request = request.header("Authorization", format!("Bearer {}", key));
-    }
-
-    match request.send().await {
-        Ok(response) => {
-            let status = response.status();
-            let response_text = response.text().await.unwrap_or_default();
-            log_info!(
-                "Custom OpenAI connection response; endpoint_origin={}, status={}, response_bytes={}",
-                endpoint_origin,
-                status,
-                response_text.len()
-            );
-
-            if status.is_success() {
-                match serde_json::from_str::<serde_json::Value>(&response_text) {
-                    Ok(json) if json
-                        .get("choices")
-                        .and_then(serde_json::Value::as_array)
-                        .and_then(|choices| choices.first())
-                        .and_then(|choice| choice.get("message"))
-                        .and_then(|message| {
-                            message
-                                .get("content")
-                                .or_else(|| message.get("reasoning_content"))
-                        })
-                        .is_some() =>
-                    {
-                        log_info!(
-                            "Custom OpenAI connection validated; endpoint_origin={}, status={}",
-                            endpoint_origin,
-                            status
-                        );
-                        Ok(serde_json::json!({
-                            "status": "success",
-                            "message": "Connection successful and response validated",
-                            "http_status": status.as_u16()
-                        }))
-                    }
-                    Ok(_) => {
-                        log_warn!(
-                            "Custom OpenAI response is not compatible; endpoint_origin={}, status={}",
-                            endpoint_origin,
-                            status
-                        );
-                        Err("Endpoint is reachable but doesn't appear to be OpenAI-compatible. Response is missing 'choices' array or 'message.content' / 'message.reasoning_content' field.".to_string())
-                    }
-                    Err(error) => {
-                        log_warn!(
-                            "Custom OpenAI response is invalid JSON; endpoint_origin={}, status={}",
-                            endpoint_origin,
-                            status
-                        );
-                        Err(format!("Endpoint is reachable but returned invalid JSON: {}. Response: {}", error, response_text))
-                    }
-                }
-            } else {
-                log_warn!(
-                    "Custom OpenAI connection failed; endpoint_origin={}, status={}",
-                    endpoint_origin,
-                    status
-                );
-                Err(format!("Connection failed with status {}: {}", status, response_text))
-            }
-        }
-        Err(error) => {
-            log_error!(
-                "Custom OpenAI connection request failed; endpoint_origin={}, error_class={}",
-                endpoint_origin,
-                reqwest_error_class(&error)
-            );
-            if error.is_timeout() {
-                Err("Connection timed out. Please check the endpoint URL.".to_string())
-            } else if error.is_connect() {
-                Err("Could not connect to endpoint. Please verify the URL is correct and the server is running.".to_string())
-            } else {
-                Err(format!("Connection failed: {}", error))
-            }
-        }
-    }
 }
 
 #[cfg(test)]

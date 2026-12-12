@@ -80,8 +80,9 @@ def migrate(conn: sqlite3.Connection, migrations: list[tuple[int, str, bytes]] |
 
 
 class Database:
-    def __init__(self, data_dir: Path | None):
+    def __init__(self, data_dir: Path | None, after_migrate=None):
         self.path = data_dir / DB_NAME if data_dir else None
+        self.after_migrate = after_migrate  # called once with the connection after the migrations
         self._migrated = False
         self._lock = threading.Lock()
 
@@ -99,6 +100,8 @@ class Database:
                     applied = migrate(conn)
                     if applied:
                         log.info("Applied database migrations %s", applied)
+                    if self.after_migrate:
+                        self.after_migrate(conn)
                     self._migrated = True
         return conn
 

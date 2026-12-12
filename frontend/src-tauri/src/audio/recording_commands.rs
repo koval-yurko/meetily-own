@@ -1156,15 +1156,13 @@ async fn stop_recording_for_session<R: Runtime>(
             .unwrap_or_else(|| ("unknown".to_string(), "unknown".to_string()));
 
         // Get summary model info from API
-        let summary_config = match crate::api::api::api_get_model_config(
-            app.clone(),
-            app.clone().state(),
-            None,
-        )
-        .await
-        {
-            Ok(Some(config)) => Some((config.provider, config.model)),
-            _ => None,
+        let summary_config = match app.try_state::<crate::state::AppState>() {
+            Some(state) => crate::database::repositories::setting::SettingsRepository::get_model_config(state.db_manager.pool())
+                .await
+                .ok()
+                .flatten()
+                .map(|config| (config.provider, config.model)),
+            None => None,
         };
 
         let (summary_provider, summary_model) = summary_config

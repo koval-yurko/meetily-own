@@ -2,7 +2,7 @@ import { useState, useCallback, useRef, useEffect } from 'react';
 import { MeetingSummary, Summary, Transcript } from '@/types';
 import { BlockNoteSummaryViewRef } from '@/components/AISummary/BlockNoteSummaryView';
 import { CurrentMeeting, useSidebar } from '@/components/Sidebar/SidebarProvider';
-import { invoke as invokeTauri } from '@tauri-apps/api/core';
+import { backendFetch, jsonBody } from '@/services/backendService';
 import { toast } from 'sonner';
 import { hasVisibleSummaryContent } from '@/lib/summary-content';
 
@@ -47,10 +47,10 @@ export function useMeetingData({ meeting, summaryData, onMeetingUpdated }: UseMe
     const formattedSummary = 'markdown' in summary || 'summary_json' in summary
       ? summary
       : { MeetingName: meetingTitle, ...summary };
-    await invokeTauri('api_save_meeting_summary', {
-      meetingId: meeting.id,
-      summary: formattedSummary,
-    });
+    await backendFetch(
+      `/meetings/${encodeURIComponent(meeting.id)}/summary`,
+      jsonBody('PUT', { summary: formattedSummary }),
+    );
   }, [meeting.id, meetingTitle]);
 
   const saveAllChanges = useCallback(async () => {

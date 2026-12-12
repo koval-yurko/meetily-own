@@ -224,9 +224,9 @@ Facts checked on 2026-12-08:
 - Only the OpenAI-compatible API exists. `POST /v1/messages` (Anthropic shape) returns `404`; `x-api-key` authentication returns `403`. Use `Authorization: Bearer`.
 - `GET /v1/models` lists the Claude models, for example `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`, `claude-fable-5-2`.
 - `usage` reports `0` for all token counts.
-- `stream: true` is not tested yet; test it in Phase 3 before the summary screen depends on it. Without it, the summary job reports progress per chunk.
+- `stream: true` (tested 2026-12-11): the endpoint answers `200 text/event-stream` with OpenAI chunks, but the whole text comes in 1 delta at the end. The summary job therefore reports progress per step (chunk, combine, report, translation). The adapter falls back to plain completions when an endpoint refuses `stream: true` with `400`.
 
-The current Rust code already builds this body (`build_openai_compat_chat_body` in `summary/llm_client.rs`); port its options.
+Implemented in `python-backend/src/meetily_backend/llm.py` (Phase 3; the Rust `summary/llm_client.rs` is deleted). It sends `max_tokens`, `temperature` and `top_p` only when they are set.
 
 Context size: the summary service splits long transcripts into chunks. Today the chunk size comes from the model's context size minus 300 tokens (`summary/service.rs`). The target keeps this rule, with the context size from `CLAUDE_OCP_CONTEXT_TOKENS` or the settings (default 100 000 tokens for the Claude models). `finish_reason = "length"` on a chunk makes the job retry it once with a smaller chunk.
 

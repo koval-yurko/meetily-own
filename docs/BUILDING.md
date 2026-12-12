@@ -22,31 +22,7 @@ Frozen installation keeps the lockfile and installed dependency set aligned. Whe
 
 ### First-run sidecar setup
 
-Installing frontend dependencies does not prepare `llama-helper`. The desktop dev/build commands expect this sidecar to be staged first. Repeat preparation if the staged binary is removed or the build target changes.
-
-From the repository root, build the helper and inspect the native host target:
-
-```bash
-cargo build -p llama-helper
-rustc -vV
-```
-
-Use the value printed after `host:` as `<host-triple>` below. If the helper build fails, stop: do not copy a binary or launch Tauri.
-
-If the build fails in `cpp-httplib` with `cannot initialize a variable of type 'X509_NAME *'`, the installed OpenSSL is too new for llama.cpp. The helper never uses HTTPS, so build it without OpenSSL, as CI does: `cargo clean -p llama-cpp-sys-2` (the CMake cache keeps the failed result), then `CMAKE_DISABLE_FIND_PACKAGE_OpenSSL=TRUE cargo build -p llama-helper`.
-
-Create `frontend/src-tauri/binaries/`, then copy the built executable using the paths for your platform, relative to the repository root. Replace `<host-triple>` with the actual value printed by `rustc`, not the literal placeholder:
-
-| Platform | Built executable | Staged destination |
-| --- | --- | --- |
-| macOS/Linux | `target/debug/llama-helper` | `frontend/src-tauri/binaries/llama-helper-<host-triple>` |
-| Windows | `target/debug/llama-helper.exe` | `frontend/src-tauri/binaries/llama-helper-<host-triple>.exe` |
-
-For a production build, run `cargo build -p llama-helper --release` and copy the executable from `target/release/` to the same target-suffixed destination, only after the build succeeds.
-
-These commands build the helper without an explicit GPU backend. Its optional acceleration features are `metal`, `cuda`, and `vulkan`, each requiring a compatible platform and toolchain. Do not forward Whisper's `coreml`, `hipblas`, or `openblas` flags to the helper.
-
-These paths assume an ordinary native-host workspace build. With a custom Cargo output directory or cross-compilation, copy from the actual configured output and use the actual build target as the suffix instead of the `rustc` host.
+The app bundles 2 sidecars (`bundle.externalBin` in `tauri.conf.json`): `ffmpeg` and the Python backend `meetily-own-backend`. The Rust build script downloads and caches `ffmpeg` itself. Stage the backend once before the first `tauri dev` or `tauri build`, as described in the next section. There is no `llama-helper` any more: summaries use an external OpenAI-compatible LLM (Phase 3 of the [refactor plan](architecture/refactor-plan.md)).
 
 ### Backend sidecar (`meetily-own-backend`)
 
@@ -69,9 +45,11 @@ MEETILY_BACKEND_URL=http://127.0.0.1:5170 MEETILY_BACKEND_TOKEN=dev pnpm run tau
 
 When `MEETILY_BACKEND_URL` is set, the app does not start the sidecar. Run the backend tests with `uv run pytest` in `python-backend/`.
 
+Summaries: the sidecar calls the OpenAI-compatible LLM from Settings → Summary (base URL and model in the database, API key in the macOS keychain, service `work.kovalchuk.yurii.meetily-own-preview`). In dev (`uv run`, and the placeholder from `scripts/stage-backend-dev.sh`, which loads the repository `.env`), `CLAUDE_OCP_URL`, `CLAUDE_OCP_KEY`, `CLAUDE_OCP_MODEL` and `CLAUDE_OCP_CONTEXT_TOKENS` override the settings. Release builds ignore them. See [Model interfaces section 9](architecture/model-interfaces.md#9-local-env-variables).
+
 The sidecar owns the database schema: it runs the migrations in `python-backend/src/meetily_backend/migrations/` on `<data-dir>/meeting_minutes.sqlite` at start, and keeps the sqlx history table `_sqlx_migrations`. Add a new migration there as `<version>_<description>.sql`; never edit an applied one (the checksum check refuses it). The sidecar never creates the file: the Rust app creates or imports it during onboarding and then calls `POST /database/migrate`. Without `--data-dir`, the meetings and settings routes answer 503.
 
-After staging the helper, run application commands from `frontend/` with dependencies installed:
+After staging the backend sidecar, run application commands from `frontend/` with dependencies installed:
 
 | Command | Purpose |
 | --- | --- |
@@ -159,9 +137,7 @@ The build scripts (`dev-gpu.sh` and `build-gpu.sh`) orchestrate the entire build
 
 1.  **Detect location:** Find `package.json` (works from project root or `frontend/`)
 2.  **Auto-detect GPU:** Run `scripts/auto-detect-gpu.js` (or use `TAURI_GPU_FEATURE` if set)
-3.  **Build Sidecar:** Build `llama-helper` with the detected feature (debug or release)
-4.  **Copy Binary:** Copy the built sidecar to `src-tauri/binaries` with the target triple
-5.  **Run Tauri:** Call `npm run tauri:dev` or `tauri:build` with the feature flag passed via env var
+3.  **Run Tauri:** Call `npm run tauri:dev` or `tauri:build` with the feature flag passed via env var
 
 #### Detection Priority
 
