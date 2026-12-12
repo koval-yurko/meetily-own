@@ -68,10 +68,9 @@ def copy_rows(conn: sqlite3.Connection, source: Path) -> None:
 
 @router.get("/status")
 def status(request: Request):
-    """exists=false means first launch. directory is the app data dir that Settings shows."""
+    """exists=false means first launch."""
     path = request.app.state.db.path
-    data_dir = request.app.state.data_dir
-    return {"exists": bool(path and path.exists()), "directory": str(data_dir) if data_dir else ""}
+    return {"exists": bool(path and path.exists())}
 
 
 @router.post("/setup")
