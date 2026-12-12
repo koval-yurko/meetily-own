@@ -230,6 +230,7 @@ pub fn start_transcription_task<R: Runtime>(
                 Err(_) => {
                     warn!("No `closed` from the sidecar within {} s", CLOSE_WAIT.as_secs());
                     reader.abort();
+                    unavailable.report("timeout", "The transcription service did not finish in time.");
                 }
             }
         } else {

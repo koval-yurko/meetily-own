@@ -125,7 +125,7 @@ Cost and load: the first connection after an idle time starts a GPU container (1
 
 The adapter handles drops: on a close other than 1000, it opens a new connection and continues with the next chunk, and it reports a `transient` error once. Chunks sent while the connection was down are kept in a queue of up to 60 s. Older chunks are dropped and marked as a gap, so that re-transcription can fill them later from the saved recording.
 
-Phase 4 implementation details: because 1 stream can span several connections, the stream (not the session) owns the time table, and `send_audio` takes the recording time of the chunk. Audio that got no final on a connection that closed (a drop, or audio sent after `Reconnect` arrived) is sent again first on the next connection; a `CloseStream` that went to a closing connection is sent again too. On stop, the adapter does not wait for a new connection: what is left is filled by re-transcription.
+Phase 4 implementation details: because 1 stream can span several connections, the stream (not the session) owns the time table, and `send_audio` takes the recording time of the chunk. Audio that got no final on a connection that closed (a drop, or audio sent after `Reconnect` arrived) is sent again first on the next connection; a `CloseStream` that went to a closing connection is sent again too. On stop, the adapter does not wait for a new connection, and it waits at most 15 s for the close (a connection that is still opening during a cold start is dropped); what is left is filled by re-transcription. The first dropped speech (gap) and a stop timeout are reported as errors, so the app shows "Transcription unavailable" and offers re-transcription after stop.
 
 ---
 

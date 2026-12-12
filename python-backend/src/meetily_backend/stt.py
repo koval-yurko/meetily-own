@@ -21,7 +21,7 @@ from urllib.parse import urlencode, urlsplit, urlunsplit
 
 import httpx
 from websockets.asyncio.client import ClientConnection, connect
-from websockets.exceptions import ConnectionClosed, InvalidStatus
+from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidStatus
 
 log = logging.getLogger(__name__)
 
@@ -151,10 +151,10 @@ def silent_wav(seconds: float = 1.0) -> bytes:
 # --- health ------------------------------------------------------------------------------------
 
 
-async def check_health(cfg: SttConfig, timeout: float = HEALTH_TIMEOUT, transport: httpx.AsyncBaseTransport | None = None) -> None:
+async def check_health(cfg: SttConfig, timeout: float = HEALTH_TIMEOUT) -> None:
     """GET {base}/health. 200 = warm; raises SttError (warming for 429/503)."""
     try:
-        async with httpx.AsyncClient(timeout=timeout, transport=transport) as client:
+        async with httpx.AsyncClient(timeout=timeout) as client:
             response = await client.get(cfg.base_url.rstrip("/") + "/health", headers=_headers(cfg.api_key))
     except httpx.TimeoutException:
         raise SttError("timeout") from None
@@ -267,6 +267,8 @@ class ListenStream:
             if isinstance(old, _Audio):
                 seconds = len(old.pcm) / BYTES_PER_SECOND
                 self._outbox_seconds -= seconds
+                if not self.gap_seconds:  # once: the UI then offers a re-transcription after stop
+                    self._report(SttError("transient", "Part of the speech was not transcribed live."))
                 self.gap_seconds += seconds
         self._wakeup.set()
 
@@ -283,12 +285,17 @@ class ListenStream:
             yield item
 
     async def finish(self) -> None:
-        """CloseStream: the last finals arrive, then results() ends."""
+        """CloseStream: the last finals arrive, then results() ends. A connection that is still
+        opening (a cold start can hold it for minutes) is not waited for."""
         self._closing = True
         self._outbox.append("close")
         self._wakeup.set()
         if self._task:
-            await self._task
+            done, _ = await asyncio.wait({self._task}, timeout=CLOSE_TIMEOUT + 5)
+            if not done:
+                log.warning("STT live: no close %.0f s after the stop", CLOSE_TIMEOUT + 5)
+                self._report(SttError("timeout", "The transcription service did not finish in time."))
+                await self.abort()
 
     async def abort(self) -> None:
         self._closing = True
@@ -331,7 +338,7 @@ class ListenStream:
                 except TimeoutError:
                     log.warning("STT live connect: timeout")
                     error = SttError("timeout")
-                except (OSError, ConnectionClosed) as e:
+                except (OSError, ConnectionClosed, InvalidHandshake) as e:  # InvalidStatus is caught above
                     log.warning("STT live connect: transient (%s)", type(e).__name__)
                     error = SttError("transient")
                 else:
@@ -394,7 +401,7 @@ class ListenStream:
         caller connects again. Raises SttError for close codes the caller must handle."""
         times = TimeMap()
         ready = asyncio.Event()
-        state = {"awaiting": False, "sent_at": 0.0, "metadata": False, "reconnect": False}
+        state = {"awaiting": False, "sent_at": 0.0, "reconnect": False}
 
         async def reader() -> None:
             try:
@@ -430,8 +437,6 @@ class ListenStream:
                             confidence=alt.get("confidence"),
                             language=alt.get("language"),
                         ))
-                elif kind == "Metadata":
-                    state["metadata"] = True
                 elif kind == "Reconnect":
                     state["reconnect"] = True
 
@@ -518,9 +523,8 @@ class ListenStream:
 class BatchSTT:
     """Section 3: OpenAI-compatible transcriptions through the gateway, 1 file (≤ 30 min, ≤ 25 MB) per call."""
 
-    def __init__(self, transport: httpx.AsyncBaseTransport | None = None, warming_wait: float = WARMING_WAIT,
-                 warming_delay: float = BATCH_WARMING_DELAY, retry_delays: tuple[float, ...] = RETRY_DELAYS):
-        self._transport = transport
+    def __init__(self, warming_wait: float = WARMING_WAIT, warming_delay: float = BATCH_WARMING_DELAY,
+                 retry_delays: tuple[float, ...] = RETRY_DELAYS):
         self.warming_wait, self.warming_delay, self.retry_delays = warming_wait, warming_delay, retry_delays
 
     async def _post(self, data: bytes, filename: str, cfg: SttConfig, timeout: float) -> dict:
@@ -529,7 +533,7 @@ class BatchSTT:
         if cfg.language:
             form["language"] = cfg.language
         try:
-            async with httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=10.0), transport=self._transport) as client:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=10.0)) as client:
                 response = await client.post(
                     cfg.base_url.rstrip("/") + "/v1/audio/transcriptions",
                     headers=_headers(cfg.api_key), data=form, files={"file": (filename, data)},

@@ -209,6 +209,20 @@ def test_failed_import_leaves_no_meeting_and_no_folder(client, server, tmp_path)
     assert list((tmp_path / "recordings").iterdir()) == []
 
 
+@needs_ffmpeg
+def test_second_import_in_the_same_minute_keeps_the_first(client, server, tmp_path):
+    configure(client, server)
+    source = tmp_path / "call.wav"
+    tone_wav(source, 3.0)
+    first = client.post("/imports", json={"source_path": str(source), "title": "Call"}).json()["job_id"]
+    assert job_events(client, first)[-1]["type"] == "complete"
+    configure(client, server, key="wrong")  # the 2nd import fails and removes only its own folder
+    second = client.post("/imports", json={"source_path": str(source), "title": "Call"}).json()["job_id"]
+    assert job_events(client, second)[-1]["type"] == "error"
+    [folder] = list((tmp_path / "recordings").iterdir())
+    assert (folder / "audio.wav").exists() and (folder / "transcripts.json").exists()
+
+
 def test_import_needs_settings_and_a_file(client, server, tmp_path):
     assert client.post("/imports", json={"source_path": str(tmp_path / "none.wav"), "title": "x"}).status_code == 400
     source = tmp_path / "a.wav"

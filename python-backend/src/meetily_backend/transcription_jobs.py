@@ -50,6 +50,19 @@ def sanitize_filename(name: str) -> str:
     return "".join("_" if c in '/\\:*?"<>|' or not c.isprintable() else c for c in name).strip()
 
 
+def new_folder(path: Path) -> Path:
+    """Creates `path`, or `path_2`, `path_3`, ... when it exists: an import never writes into, or
+    (on failure) deletes, the folder of another meeting with the same name and minute."""
+    candidate, n = path, 1
+    while True:
+        try:
+            candidate.mkdir()
+            return candidate
+        except FileExistsError:
+            n += 1
+            candidate = path.with_name(f"{path.name}_{n}")
+
+
 def find_audio_file(folder: Path) -> Path:
     for name in AUDIO_NAMES:
         if (folder / name).exists():
@@ -245,8 +258,7 @@ async def start_import(body: ImportRequest, request: Request, db=Depends(get_db)
         job.progress("copying", 5, "Creating meeting folder...")
         base = recordings_dir()
         base.mkdir(parents=True, exist_ok=True)
-        folder = base / f"{sanitize_filename(title)}_{datetime.now(UTC).strftime('%Y-%m-%d_%H-%M')}"
-        folder.mkdir(parents=True, exist_ok=True)
+        folder = new_folder(base / f"{sanitize_filename(title)}_{datetime.now(UTC).strftime('%Y-%m-%d_%H-%M')}")
         try:
             job.progress("copying", 10, "Copying audio file...")
             dest = folder / f"audio{source.suffix.lower() or '.mp4'}"

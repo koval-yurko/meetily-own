@@ -138,6 +138,41 @@ async def test_live_queue_keeps_at_most_60_seconds(server):
     for i in range(70):
         await stream.send_audio(SECOND, float(i))
     assert stream.gap_seconds == 10.0
+    # The first dropped speech is reported once, so the app offers a re-transcription.
+    assert [stream._results.get_nowait().kind] == ["transient"] and stream._results.empty()
+
+
+async def test_finish_does_not_wait_for_a_connection_that_is_still_opening(monkeypatch):
+    async def hang(reader, writer):  # accepts TCP, never answers the upgrade (a cold start)
+        await asyncio.sleep(60)
+
+    tcp = await asyncio.start_server(hang, "127.0.0.1", 0)
+    port = tcp.sockets[0].getsockname()[1]
+    monkeypatch.setattr(stt, "CLOSE_TIMEOUT", 0.2)
+    stream = await ListenStream(SttConfig(f"http://127.0.0.1:{port}/modal", GOOD_KEY)).open()
+    await stream.send_audio(SECOND, 0.0)
+    finish = asyncio.ensure_future(stream.finish())
+    items = [i async for i in stream.results()]
+    await asyncio.wait_for(finish, 5)
+    assert [e.kind for e in items] == ["timeout"]
+    tcp.close()
+
+
+async def test_live_handshake_drop_is_transient_and_retried():
+    async def drop(reader, writer):  # closes during the HTTP upgrade
+        await reader.readline()
+        writer.close()
+
+    tcp = await asyncio.start_server(drop, "127.0.0.1", 0)
+    port = tcp.sockets[0].getsockname()[1]
+    stream = await ListenStream(SttConfig(f"http://127.0.0.1:{port}/modal", GOOD_KEY)).open()
+    await stream.send_audio(SECOND, 0.0)
+    first = await asyncio.wait_for(stream._results.get(), 5)
+    assert first.kind == "transient"
+    await asyncio.sleep(0.2)
+    assert not stream._task.done()  # still retrying, not ended by the exception
+    await stream.abort()
+    tcp.close()
 
 
 async def test_health_and_wake(server):
