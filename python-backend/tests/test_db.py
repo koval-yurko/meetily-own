@@ -152,7 +152,7 @@ def test_setup_creates_a_fresh_database_with_default_settings(tmp_path, no_homeb
     data = tmp_path / "data"
     data.mkdir()
     c = TestClient(create_app(TOKEN, data), headers=AUTH)
-    assert c.get("/database/status").json() == {"exists": False, "directory": str(data)}
+    assert c.get("/database/status").json() == {"exists": False}
     assert c.get("/meetings").status_code == 503  # first launch: no file yet
 
     assert c.post("/database/setup").json() == {"status": "created"}

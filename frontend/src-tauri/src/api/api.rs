@@ -1,7 +1,7 @@
 //! Native helpers that open folders and URLs. All data goes through the Python backend (backendFetch()).
 
 use log::{info as log_info, warn as log_warn};
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 fn open_folder(path: &std::path::Path) -> Result<(), String> {
     std::process::Command::new("open")
@@ -27,17 +27,6 @@ pub async fn open_meeting_folder(app: AppHandle, meeting_id: String) -> Result<(
     open_folder(path)?;
     log_info!("Meeting folder opened; meeting_id={}", meeting_id);
     Ok(())
-}
-
-/// Opens the app data folder (the database and the backend's files) in Finder.
-#[tauri::command]
-pub async fn open_database_folder(app: AppHandle) -> Result<(), String> {
-    let dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("Failed to get app data dir: {}", e))?;
-    std::fs::create_dir_all(&dir).map_err(|e| format!("Failed to create directory: {}", e))?;
-    open_folder(&dir)
 }
 
 fn parse_external_url(raw: &str) -> Result<url::Url, String> {
