@@ -336,25 +336,8 @@ pub async fn open_meeting_folder<R: Runtime>(
                 }
 
                 // Open folder based on OS
-                #[cfg(target_os = "macos")]
                 {
                     std::process::Command::new("open")
-                        .arg(&folder_path)
-                        .spawn()
-                        .map_err(|e| format!("Failed to open folder: {}", e))?;
-                }
-
-                #[cfg(target_os = "windows")]
-                {
-                    std::process::Command::new("explorer")
-                        .arg(&folder_path)
-                        .spawn()
-                        .map_err(|e| format!("Failed to open folder: {}", e))?;
-                }
-
-                #[cfg(target_os = "linux")]
-                {
-                    std::process::Command::new("xdg-open")
                         .arg(&folder_path)
                         .spawn()
                         .map_err(|e| format!("Failed to open folder: {}", e))?;
@@ -463,10 +446,6 @@ pub async fn open_external_url(url: String) -> Result<(), String> {
     let url = parse_external_url(&url)?;
     // Desktop launchers can wait for a browser; never run them on an async worker.
     tauri::async_runtime::spawn_blocking(move || {
-        // This feature uses ShellExecute on Windows, not cmd /C start.
-        #[cfg(windows)]
-        let result = open::that_detached(url.as_str());
-        #[cfg(not(windows))]
         let result = open::that(url.as_str());
         result.map_err(|error| format!("Failed to open URL: {error}"))
     })

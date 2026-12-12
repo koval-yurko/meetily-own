@@ -47,14 +47,6 @@ export function ConsoleToggle() {
     }
   };
 
-  // Only show this component on Windows or macOS
-  if (typeof window !== 'undefined') {
-    const userAgent = window.navigator.userAgent;
-    if (!userAgent.includes('Windows') && !userAgent.includes('Mac')) {
-      return null;
-    }
-  }
-
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">

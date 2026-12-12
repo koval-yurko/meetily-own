@@ -361,7 +361,7 @@ Steps:
 
 1. Delete dead Rust files. `lib_old_complex.rs` and `audio_v2/` are not declared as modules in `lib.rs` today. Check again for callers before you delete them.
 2. Remove the Windows and Linux code: `audio/capture/` backends for WASAPI and PulseAudio, platform branches in `audio/devices/`, `sign-windows.ps1`, the Windows and Linux bundle settings in `tauri.conf.json`, and the Linux installer scripts and docs.
-3. Remove Rust dependencies that are not used now (`whisper-rs`, `ort`, `sqlx`, the LLM clients) and the GPU build features (`metal`, `coreml`, `vulkan`, `cuda`, `hipblas`, `openblas`) with their scripts (`scripts/auto-detect-gpu.js`, `tauri:dev:*` variants).
+3. Remove Rust dependencies that are not used now (`whisper-rs`, `ort`, `sqlx`, the LLM clients). Note: `sqlx` stays, because `database/` still uses it for the first launch and the legacy database import. Also remove the GPU build features (`metal`, `coreml`, `vulkan`, `cuda`, `hipblas`, `openblas`) with their scripts (`scripts/auto-detect-gpu.js`, `tauri:dev:*` variants).
 4. Update `AGENTS.md`, `docs/architecture.md`, `docs/BUILDING.md` and the source map for the new layout.
 5. Update the System Design status from "proposal" to the real state.
 
@@ -369,3 +369,31 @@ Done when:
 
 - `cargo build` has no warnings about unused modules or dependencies.
 - The docs describe the code as it is.
+
+Done 2026-12-12 (branch `kanban/phase-5-cleanup-dead-rust-code-whisper-r-cf9dce`): steps 1-5 done.
+
+- Dead Rust code deleted: `src/lib_old_complex.rs`, `src/audio_v2/`, `audio/core-old.rs`, `recording_saver_old.rs`, `stt.rs`, `system_audio_stream.rs`, `recording_commands.rs.backup`, `build/onnxruntime.rs`, `examples/pulse_stress.rs`.
+- Windows and Linux code deleted: the PulseAudio capture (`capture/pulse_linux.rs`, `pulse_enumerator.rs`), `devices/platform/linux.rs` and `windows.rs`, all `#[cfg(target_os = "windows")]` and `#[cfg(target_os = "linux")]` code, `src-tauri/scripts/sign-windows.ps1`, `tauri.windows.conf.json`, `scripts/install-linux.sh`, `vs_buildtools.exe` and `frontend/src/hooks/usePlatform.ts`.
+- Build scripts deleted: `frontend/scripts/auto-detect-gpu.js`, `tauri-auto.js`, `load-env.ps1`, `frontend/build-gpu.*`, `dev-gpu.*`, `build.bat`, `build.ps1`, `build_backup.bat`, `clean_build_windows.bat`, `clean_run_windows.bat`, `src-tauri/CLEANUP_PLAN.md`.
+- `Cargo.toml`: no `[features]` section (`metal`, `coreml`, `cuda`, `vulkan`, `hipblas`, `openblas`, `openmp`, `platform-default` are gone) and no Windows or Linux target sections. Removed direct dependencies: `whisper-rs`, `ort`, `ndarray`, `clap`, `tokio-util`, `async-trait`, `crossbeam`, `dashmap`, `sysinfo`, `regex`, `bytes`, `esaxx-rs`, `rayon`, `whatlang`, `objc`, `core-graphics`, `dasp`, `time`, the dev dependencies `infer`, `criterion`, `memory-stats`, `strsim`, `futures`, and the build dependencies `which`, `tar`, `xz2`, `sha2`. `sqlx` stays for `database/`. `ort` and `ndarray` stay in `Cargo.lock` as dependencies of `silero` (the VAD).
+- `tauri.conf.json`: the bundle targets are `app` and `dmg`; no Linux or Windows bundle settings.
+- `frontend/package.json`: `tauri:dev` is `tauri dev` and `tauri:build` is `tauri build`. The `tauri:dev:*` and `tauri:build:*` variants and `TAURI_GPU_FEATURE` are gone.
+- `build.rs` links the macOS frameworks and downloads and caches `ffmpeg` (the macOS zip only). It has no GPU detection.
+- Workflows (`build.yml`, `build-devtest.yml`, `build-macos.yml`): the Windows and Linux steps, Vulkan, DigiCert, the ONNX cache, "Determine build features" and the GGML portability steps are removed. The `verify-meetily` skill starts `pnpm tauri dev` without a GPU feature.
+- Docs deleted: `docs/building_in_linux.md`, `docs/GPU_ACCELERATION.md`, `.github/workflows/ACCELERATION_GUIDE.md`, `.github/force-portable-ggml.cmake`, `.github/verify-portable-ggml.cjs` and its test. `AGENTS.md`, `docs/architecture.md`, `docs/BUILDING.md` and the other docs now describe the macOS app with the Python sidecar. The System Design status is updated.
+
+Verified 2026-12-12 on the dev Mac: `cargo build` and `cargo test` have no warnings; `cargo test` 110 passed, 2 ignored (Phase 4 had 127; PR #11 deleted the 17 `decoder.rs` tests); `bun test --isolate ./tests` 87 passed.
+
+- Also removed: the ignored `[patch.crates-io]` section of the member `Cargo.toml` (`Cargo.lock` already used `cpal` from crates.io), the never-read `recording_sender` and `state` fields in `pipeline.rs`, the unused import in `build/ffmpeg.rs`, the always-`Ok` ONNX check before a recording, and the unused `find_builtin_input_device` and `find_builtin_output_device`.
+- Dev app ([verify-meetily](../../.claude/skills/verify-meetily/SKILL.md)): without an STT key, a recording of 255 s showed "Transcription unavailable", continued, and saved a complete `audio.mp4` (255.0 s, speech audible). With the real STT-B service (`.env`), a 40 s recording showed the spoken text live (4 segments, 4 `transcripts` rows), and `audio.mp4` is complete (40.8 s).
+
+Measured with a local release build signed with the Developer ID (no notarization, no updater artifacts), as in Phases 1-4. The whole release build (sidecar and app, warm Cargo cache) took 138 s.
+
+| Item | Phase 5 | Phase 4 |
+| --- | --- | --- |
+| DMG | 60.0 MiB (62.9 MB) | 60.6 MiB (63.6 MB) |
+| `Meetily-Own.app` on disk | 126 MiB (132 MB); main binary `meetily-own` 57.4 MiB (v0.6.16, before Phase 4: 64.7 MiB); `meetily-own-backend` 19.3 MiB | 128 MB; 19.3 MiB |
+| App start to healthy sidecar (app log, 3 runs) | 1.23 s for the first, cold run; 1.03, 0.92 s | 0.93 s (1.34 s cold; 0.93, 0.82 s) |
+| App quit (AppleScript `quit`, 3 runs) | No `meetily-own-backend` process stays | Same |
+
+The start time did not change: the Python sidecar sets it, not the Rust binary.

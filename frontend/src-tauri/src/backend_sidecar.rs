@@ -102,7 +102,6 @@ impl BackendSidecar {
             .env("MEETILY_BACKEND_TOKEN", &token)
             .kill_on_drop(true);
         // Own process group: a PyInstaller onefile binary is a bootloader with Python as its child, and kill() must reach both.
-        #[cfg(unix)]
         command.process_group(0);
         if let Some(dir) = &self.data_dir {
             command.arg("--data-dir").arg(dir);
@@ -174,7 +173,6 @@ impl BackendSidecar {
         let Some(mut child) = self.child.lock().await.take() else {
             return;
         };
-        #[cfg(unix)]
         if let Some(pid) = child.id() {
             let group = -(pid as libc::pid_t);
             // SAFETY: kill(2) on the process group of our own child, which we have not reaped yet.
@@ -250,7 +248,7 @@ pub async fn prepare_for_update(state: State<'_, BackendSidecarState>) -> Result
     Ok(())
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;

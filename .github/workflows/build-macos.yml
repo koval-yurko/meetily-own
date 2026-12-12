@@ -131,11 +131,6 @@ jobs:
           echo "CERT_ID=$CERT_ID" >> $GITHUB_ENV
           echo "Certificate imported: $CERT_ID"
 
-      - name: Configure build acceleration
-        run: |
-          echo "✓ macOS build will use Metal GPU acceleration (enabled by default)"
-          echo "✓ CoreML acceleration available for Apple Silicon"
-
       - name: Cache FFmpeg binary
         uses: actions/cache@v4
         with:

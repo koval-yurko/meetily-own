@@ -59,8 +59,6 @@ cmd_launch() {
   toolchain_path
   [ -d "$FRONTEND/node_modules" ] || (cd "$FRONTEND" && CI=true pnpm install --frozen-lockfile) || die "pnpm install failed"
   : > "$STATE/app.log"
-  local feature; feature=$(cd "$FRONTEND" && node scripts/auto-detect-gpu.js 2>/dev/null)   # same pick as scripts/tauri-auto.js
-  local features=""; [ -n "$feature" ] && [ "$feature" != "none" ] && features="-- --features $feature"
   # Next.js compiles pages on first request. If the webview asks first, app/layout.js can time out
   # (ChunkLoadError overlay, page dead, Cmd+R does not reload). So: start `pnpm dev` ourselves, warm the
   # routes, then run `tauri dev` with beforeDevCommand disabled. Own process group so stop kills exactly this tree.
@@ -69,10 +67,10 @@ cmd_launch() {
     until curl -sf -o /dev/null http://localhost:$DEV_PORT/; do sleep 2; done
     for r in / /settings /meeting-details /notes; do curl -s -o /dev/null --max-time 600 http://localhost:$DEV_PORT\$r; done
     echo '[verify] dev server warmed'
-    exec pnpm tauri dev --config '{\"build\":{\"beforeDevCommand\":\"\"}}' $features
+    exec pnpm tauri dev --config '{\"build\":{\"beforeDevCommand\":\"\"}}'
   ") >> "$STATE/app.log" 2>&1 &
   echo $! > "$STATE/launcher.pid"
-  echo "launched (pid $(our_pid), features: ${feature:-none}), log: $STATE/app.log; waiting for the window..."
+  echo "launched (pid $(our_pid)), log: $STATE/app.log; waiting for the window..."
   local t=0 limit="${1:-1800}"
   until osa "tell application \"System Events\" to exists window 1 of process \"$PROC\"" | grep -q true; do
     is_ours_running || { tail -30 "$STATE/app.log"; die "launcher exited before the window appeared"; }

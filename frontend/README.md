@@ -5,10 +5,10 @@ A modern desktop application for recording, transcribing, and analyzing meetings
 ## Features
 
 - Real-time audio recording from both microphone and system audio
-- Live transcription using Whisper ASR (locally running)
+- Live transcription through an external speech-to-text service (through the Python sidecar)
 - Native desktop integration using Tauri
 - Rich text editor for note-taking
-- Privacy-focused: All processing happens locally
+- Audio capture and recording happen locally. Transcription and summaries use the external services that you set in Settings
 
 ## Prerequisites
 
@@ -17,13 +17,6 @@ A modern desktop application for recording, transcribing, and analyzing meetings
 - Rust (latest stable)
 - pnpm (v11.22.0)
 - [Xcode Command Line Tools](https://developer.apple.com/download/all/?q=xcode)
-
-### For Windows:
-- Node.js (v18 or later)
-- Rust (latest stable)
-- pnpm (v11.22.0)
-- Visual Studio Build Tools with C++ development tools
-- Windows 10 or later
 
 
 ## Project Structure
@@ -72,25 +65,6 @@ Use `pnpm install --frozen-lockfile` to install the committed dependency set. Wh
    pnpm install --frozen-lockfile
    ```
 
-### For Windows:
-
-1. Install prerequisites:
-   - Install [Node.js](https://nodejs.org/) (v18 or later)
-   - Install [Rust](https://www.rust-lang.org/tools/install)
-   - Install pnpm: `npm install -g pnpm@11.22.0`
-   - Install [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with C++ development tools
-
-2. Clone the repository and navigate to the frontend directory:
-   ```cmd
-   git clone https://github.com/Zackriya-Solutions/meeting-minutes
-   cd meeting-minutes/frontend
-   ```
-
-3. Install dependencies:
-   ```cmd
-   pnpm install --frozen-lockfile
-   ```
-
 ## Running the App
 
 ### For macOS:
@@ -110,17 +84,7 @@ You can specify the log level (info, debug, trace):
 ./clean_run.sh debug
 ```
 
-### For Windows:
-
-Use the provided script to run the app in development mode:
-```cmd
-clean_run_windows.bat
-```
-
-To build a production version:
-```cmd
-clean_build_windows.bat
-```
+Before the first run, stage the backend sidecar. See [First-run sidecar setup](../docs/BUILDING.md#first-run-sidecar-setup).
 
 You can also use the package scripts directly:
 ```bash
@@ -128,14 +92,13 @@ pnpm run tauri:dev
 pnpm run tauri:build
 ```
 
-## Local Transcription
+## Transcription
 
-Current Meetily does not require a separate FastAPI service, Docker backend, or manually started whisper-server process. Local transcription is handled by the Rust/Tauri desktop app.
+The app runs no local models. The Rust/Tauri app sends the speech to the Python sidecar (`python-backend/`). The sidecar calls the external speech-to-text service. You do not start a FastAPI service, a Docker backend or a whisper-server process yourself.
 
-For build and acceleration details, see:
+For build and architecture details, see:
 
 - [Building from Source](../docs/BUILDING.md)
-- [GPU Acceleration](../docs/GPU_ACCELERATION.md)
 - [Architecture](../docs/architecture.md)
 
 ## Development
@@ -147,7 +110,7 @@ For build and acceleration details, see:
 
 ### Backend (Tauri)
 - The Rust backend is in the `src-tauri/` directory
-- Handles audio capture, file system access, transcription, storage, and native integrations
+- Handles audio capture, recording, file system access, the backend sidecar, and native integrations
 - To run only the Tauri development server: `pnpm run tauri:dev`
 
 ## Troubleshooting
@@ -158,11 +121,6 @@ For build and acceleration details, see:
   chmod +x clean_run.sh clean_build.sh
   ```
 - For microphone access issues, ensure the app has microphone permissions in System Preferences
-
-### Common Issues on Windows
-- If you encounter build errors, ensure Visual Studio Build Tools are properly installed
-- For audio capture issues, check Windows privacy settings for microphone access
-- If the app fails to start, try running Command Prompt as administrator
 
 ## Contributing
 

@@ -90,14 +90,6 @@ Artifacts are automatically uploaded and retained for **14 days**:
 
 **Result:** Builds with full code signing in ~35-45 minutes
 
-## Hardware Acceleration
-
-The macOS build uses Metal:
-
-| Platform | Acceleration | Performance |
-|----------|-------------|-------------|
-| macOS | Metal GPU | 10-15x faster than CPU |
-
 ## Troubleshooting
 
 ### Signing Not Working

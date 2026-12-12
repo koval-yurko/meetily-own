@@ -4,12 +4,8 @@ use futures_util::{Stream, StreamExt};
 use anyhow::Result;
 use cpal::traits::{DeviceTrait, HostTrait};
 
-
-#[cfg(target_os = "macos")]
 use futures_channel::mpsc;
-#[cfg(target_os = "macos")]
 use super::core_audio::CoreAudioCapture;
-#[cfg(target_os = "macos")]
 use log::info;
 
 /// System audio capture using Core Audio tap (macOS) or CPAL (other platforms)
@@ -24,13 +20,6 @@ impl SystemAudioCapture {
     }
 
     pub fn list_system_devices() -> Result<Vec<String>> {
-        // See ALSA_GLOBAL_LOCK doc comment in devices/platform/linux.rs: any
-        // alsa-lib enumeration must be serialized on Linux.
-        #[cfg(target_os = "linux")]
-        let _guard = crate::audio::devices::platform::linux::ALSA_GLOBAL_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-
         let host = cpal::default_host();
         let devices = host.output_devices()
             .map_err(|e| anyhow::anyhow!("Failed to enumerate output devices: {}", e))?;
@@ -46,7 +35,6 @@ impl SystemAudioCapture {
     }
 
     pub fn start_system_audio_capture(&self) -> Result<SystemAudioStream> {
-        #[cfg(target_os = "macos")]
         {
             info!("Starting Core Audio system capture (macOS)");
             // Use Core Audio tap for system audio capture
@@ -103,20 +91,9 @@ impl SystemAudioCapture {
             })
         }
 
-        #[cfg(not(target_os = "macos"))]
-        {
-            // For non-macOS platforms, you would implement WASAPI/ALSA loopback here
-            anyhow::bail!("System audio capture not yet implemented for this platform")
-        }
     }
 
     pub fn check_system_audio_permissions() -> bool {
-        // See ALSA_GLOBAL_LOCK doc comment in devices/platform/linux.rs.
-        #[cfg(target_os = "linux")]
-        let _guard = crate::audio::devices::platform::linux::ALSA_GLOBAL_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-
         // Check if we can enumerate audio devices
         match cpal::default_host().output_devices() {
             Ok(_) => true,

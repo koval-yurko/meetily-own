@@ -104,7 +104,6 @@ mod tests {
 }
 
 /// Opens macOS System Settings to a specific privacy preference pane
-#[cfg(target_os = "macos")]
 #[tauri::command]
 pub async fn open_system_settings(preference_pane: String) -> Result<(), String> {
     use std::process::Command;

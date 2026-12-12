@@ -145,8 +145,6 @@ Types:
 ## Development Resources
 
 - [Build instructions](docs/BUILDING.md)
-- [Linux build instructions](docs/building_in_linux.md)
-- [GPU acceleration guide](docs/GPU_ACCELERATION.md)
 - [Architecture overview](docs/architecture.md)
 - [PR template](.github/pull_request_template.md)
 - [Issue forms](.github/ISSUE_TEMPLATE/)

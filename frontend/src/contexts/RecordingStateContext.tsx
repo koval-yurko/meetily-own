@@ -238,17 +238,6 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
     };
   }, []);
 
-  useEffect(() => {
-    let cancelled = false;
-    let unlisten: (() => void) | undefined;
-    listen<{ error: boolean; message: string }>('linux-audio-notice', ({ payload }) => {
-      if (cancelled) return;
-      if (payload.error) toast.error(payload.message, { duration: 8000 });
-      else toast.info(payload.message, { duration: 6000 });
-    }).then(fn => { if (cancelled) fn(); else unlisten = fn; }).catch(console.error);
-    return () => { cancelled = true; unlisten?.(); };
-  }, []);
-
   /**
    * Global mic hot-swap UI feedback.
    *

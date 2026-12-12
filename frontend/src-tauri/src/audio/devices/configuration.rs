@@ -52,8 +52,7 @@ pub enum DeviceType {
     Output,
 }
 
-/// `name` is the exact device identity (on Linux the PulseAudio source or sink
-/// name); `label` is display-only. Equality and hashing ignore everything but
+/// `name` is the exact device identity; `label` is display-only. Equality and hashing ignore everything but
 /// `name` and `device_type`.
 #[derive(Clone, Serialize, Debug)]
 pub struct AudioDevice {
@@ -157,12 +156,7 @@ pub fn device_from_id(id: &str, device_type: DeviceType) -> Result<AudioDevice> 
 pub async fn get_device_and_config(
     audio_device: &AudioDevice,
 ) -> Result<(cpal::Device, cpal::SupportedStreamConfig)> {
-    #[cfg(target_os = "windows")]
-    {
-        return super::platform::get_windows_device(audio_device);
-    }
 
-    #[cfg(not(target_os = "windows"))]
     {
         use cpal::traits::{DeviceTrait, HostTrait};
 
@@ -170,10 +164,6 @@ pub async fn get_device_and_config(
 
         match audio_device.device_type {
             DeviceType::Input => {
-                #[cfg(target_os = "linux")]
-                let _guard = super::platform::linux::ALSA_GLOBAL_LOCK
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner());
 
                 for device in host.input_devices()? {
                     if let Ok(name) = device.name() {
@@ -187,7 +177,6 @@ pub async fn get_device_and_config(
                 }
             }
             DeviceType::Output => {
-                #[cfg(target_os = "macos")]
                 {
                     // Use default host for all macOS output devices
                     // Core Audio backend uses direct cidre API for system capture, not cpal
@@ -203,27 +192,6 @@ pub async fn get_device_and_config(
                     }
                 }
 
-                #[cfg(target_os = "linux")]
-                {
-                    // For Linux, we use PulseAudio monitor sources for system audio.
-                    // Serialize every alsa-lib call: see ALSA_GLOBAL_LOCK doc comment.
-                    let _guard = super::platform::linux::ALSA_GLOBAL_LOCK
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner());
-
-                    if let Ok(pulse_host) = cpal::host_from_id(cpal::HostId::Alsa) {
-                        for device in pulse_host.input_devices()? {
-                            if let Ok(name) = device.name() {
-                                if name == audio_device.name {
-                                    let default_config = device
-                                        .default_input_config()
-                                        .map_err(|e| anyhow!("Failed to get default input config: {}", e))?;
-                                    return Ok((device, default_config));
-                                }
-                            }
-                        }
-                    }
-                }
             }
         }
 

@@ -1,5 +1,7 @@
 # Logging Optimizations for Transcription Performance
 
+> Note: this is a historical record. Refactor Phase 4 deleted `whisper_engine/` and `audio/transcription/worker.rs`. Transcription now runs through the Python sidecar, and [transcription/bridge.rs](src/audio/transcription/bridge.rs) replaces the worker. The `perf_debug!()` and `perf_trace!()` macros and the pipeline diagnostics stay.
+
 ## Summary
 This document outlines the comprehensive logging optimizations implemented to eliminate transcription delays caused by excessive output/logging overhead.
 
