@@ -1,9 +1,9 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { listen, UnlistenFn } from '@tauri-apps/api/event';
 import Analytics from '@/lib/analytics';
 import { applyPinnedSummaryLanguageToMeeting } from '@/lib/summary-language-preferences';
 import { toast } from 'sonner';
+import { cancelJob, followJob, startImportJob, type JobEvent } from '@/services/transcriptionJobService';
 
 export interface AudioFileInfo {
   path: string;
@@ -46,13 +46,8 @@ export interface UseImportAudioReturn {
   isBusy: boolean;
   selectFile: () => Promise<AudioFileInfo | null>;
   validateFile: (path: string) => Promise<AudioFileInfo | null>;
-  startImport: (
-    sourcePath: string,
-    title: string,
-    language?: string | null,
-    model?: string | null,
-    provider?: string | null
-  ) => Promise<void>;
+  /** language: null uses Settings → Transcription; "auto" detects it. */
+  startImport: (sourcePath: string, title: string, language?: string | null) => Promise<void>;
   cancelImport: () => Promise<void>;
   reset: () => void;
 }
@@ -75,86 +70,44 @@ export function useImportAudio({
   // Cancellation guard: prevents late events from updating state after cancel
   const isCancelledRef = useRef(false);
 
-  // Set up event listeners (registered once, use refs for callbacks)
-  useEffect(() => {
-    const unlisteners: UnlistenFn[] = [];
-    const cleanedUpRef = { current: false };
+  // The event stream of the running job; aborted on cancel and unmount.
+  const streamRef = useRef<AbortController | null>(null);
+  useEffect(() => () => streamRef.current?.abort(), []);
 
-    const setupListeners = async () => {
-      // Progress events
-      const unlistenProgress = await listen<ImportProgress>(
-        'import-progress',
-        (event) => {
-          if (isCancelledRef.current) return;
-          setProgress(event.payload);
-          setStatus('processing');
-        }
-      );
-      if (cleanedUpRef.current) {
-        unlistenProgress();
-        return;
+  const handleEvent = useCallback(async (event: JobEvent) => {
+    if (isCancelledRef.current) return;
+    if (event.type === 'progress') {
+      setProgress(event);
+      setStatus('processing');
+    } else if (event.type === 'complete') {
+      const result: ImportResult = {
+        meeting_id: event.meeting_id,
+        title: event.title ?? '',
+        segments_count: event.segments_count,
+        duration_seconds: event.duration_seconds,
+      };
+      await Analytics.track('import_audio_completed', {
+        success: 'true',
+        duration_seconds: result.duration_seconds.toString(),
+        segments_count: result.segments_count.toString()
+      });
+      setStatus('complete');
+      setProgress(null);
+      try {
+        await applyPinnedSummaryLanguageToMeeting(result.meeting_id);
+      } catch (error) {
+        console.warn('Failed to apply pinned summary language to imported meeting:', error);
+        toast.warning('Could not apply default summary language', {
+          description: 'The imported meeting was saved, but the default summary language was not applied.',
+        });
       }
-      unlisteners.push(unlistenProgress);
-
-      // Completion event
-      const unlistenComplete = await listen<ImportResult>(
-        'import-complete',
-        async (event) => {
-          if (isCancelledRef.current) return;
-
-          await Analytics.track('import_audio_completed', {
-            success: 'true',
-            duration_seconds: event.payload.duration_seconds.toString(),
-            segments_count: event.payload.segments_count.toString()
-          });
-
-          setStatus('complete');
-          setProgress(null);
-          try {
-            await applyPinnedSummaryLanguageToMeeting(event.payload.meeting_id);
-          } catch (error) {
-            console.warn('Failed to apply pinned summary language to imported meeting:', error);
-            toast.warning('Could not apply default summary language', {
-              description: 'The imported meeting was saved, but the default summary language was not applied.',
-            });
-          }
-          onCompleteRef.current?.(event.payload);
-        }
-      );
-      if (cleanedUpRef.current) {
-        unlistenComplete();
-        unlisteners.forEach(u => u());
-        return;
-      }
-      unlisteners.push(unlistenComplete);
-
-      // Error event
-      const unlistenError = await listen<ImportError>(
-        'import-error',
-        async (event) => {
-          if (isCancelledRef.current) return;
-
-          await Analytics.trackError('import_audio_failed', event.payload.error);
-
-          setStatus('error');
-          setError(event.payload.error);
-          onErrorRef.current?.(event.payload.error);
-        }
-      );
-      if (cleanedUpRef.current) {
-        unlistenError();
-        unlisteners.forEach(u => u());
-        return;
-      }
-      unlisteners.push(unlistenError);
-    };
-
-    setupListeners();
-
-    return () => {
-      cleanedUpRef.current = true;
-      unlisteners.forEach((unlisten) => unlisten());
-    };
+      onCompleteRef.current?.(result);
+    } else if (!event.cancelled) {
+      await Analytics.trackError('import_audio_failed', event.error);
+      setStatus('error');
+      setError(event.error);
+      onErrorRef.current?.(event.error);
+    }
   }, []);
 
   // Select file using native file dialog
@@ -201,15 +154,9 @@ export function useImportAudio({
     }
   }, []);
 
-  // Start the import process
+  // Start the import process (the job runs in the Python sidecar through the batch STT)
   const startImport = useCallback(
-    async (
-      sourcePath: string,
-      title: string,
-      language?: string | null,
-      model?: string | null,
-      provider?: string | null
-    ) => {
+    async (sourcePath: string, title: string, language?: string | null) => {
       isCancelledRef.current = false;
       setStatus('processing');
       setError(null);
@@ -220,20 +167,17 @@ export function useImportAudio({
           await Analytics.track('import_audio_started', {
             file_size_bytes: fileInfo.size_bytes.toString(),
             duration_seconds: fileInfo.duration_seconds.toString(),
-            language: language || 'auto',
-            model_provider: provider || '',
-            model_name: model || ''
+            language: language || 'default',
           });
         }
 
-        await invoke('start_import_audio_command', {
-          sourcePath,
-          title,
-          language: language || null,
-          model: model || null,
-          provider: provider || null,
-        });
+        const { job_id } = await startImportJob({ source_path: sourcePath, title, language: language || null });
+        streamRef.current?.abort();
+        const controller = new AbortController();
+        streamRef.current = controller;
+        await followJob(job_id, handleEvent, controller.signal);
       } catch (err: any) {
+        if (isCancelledRef.current || err?.name === 'AbortError') return;
         setStatus('error');
         const errorMsg = typeof err === 'string' ? err : (err?.message || String(err) || 'Failed to start import');
         setError(errorMsg);
@@ -243,19 +187,20 @@ export function useImportAudio({
         onErrorRef.current?.(errorMsg);
       }
     },
-    [fileInfo]
+    [fileInfo, handleEvent]
   );
 
   // Cancel ongoing import
   const cancelImport = useCallback(async () => {
     isCancelledRef.current = true;
     try {
-      await invoke('cancel_import_command');
-      setStatus('idle');
-      setProgress(null);
+      await cancelJob('import');
     } catch (err: any) {
       console.error('Failed to cancel import:', err);
     }
+    streamRef.current?.abort();
+    setStatus('idle');
+    setProgress(null);
   }, []);
 
   // Reset all state

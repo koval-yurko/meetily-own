@@ -6,11 +6,11 @@ These instructions apply to AI coding agents working in this repository.
 
 - Meetily is a desktop application for recording meetings, transcribing audio, and generating summaries.
 - The supported app lives in `frontend/`: Next.js/React provides the UI, and the Rust/Tauri core handles native behavior, audio, persistence, transcription, and summary orchestration.
-- Local transcription uses Whisper or Parakeet. Summaries use an external OpenAI-compatible LLM through the Python sidecar (`python-backend/`); the app runs no summary model.
+- Transcription and summaries use external services through the Python sidecar (`python-backend/`): the STT-B gateway (live `/v1/listen` and batch) and an OpenAI-compatible LLM. The app downloads and runs no model. Rust streams the VAD speech chunks to the sidecar (`WS /transcribe`).
 - Frontend code invokes Tauri commands; Rust emits events that update frontend state. Preserve existing command contracts, event payloads, and state ownership.
 - `backend/` is an unsupported legacy archive, not a runtime dependency or a place to add new application behavior. Its FastAPI/CORS behavior is not a supported production API.
 
-See [architecture and audio pipeline](docs/architecture.md), including [frontend/native communication](docs/architecture.md#frontend-and-native-communication) and [model management](docs/architecture.md#transcription-and-model-management).
+See [architecture and audio pipeline](docs/architecture.md), including [frontend/native communication](docs/architecture.md#frontend-and-native-communication) and the [external STT and LLM interfaces](docs/architecture/model-interfaces.md) (`docs/architecture.md` still describes the old local models until refactor Phase 5).
 
 ## Development Commands
 
@@ -49,16 +49,15 @@ See [build and platform setup](docs/BUILDING.md), [development commands and debu
 | Area | Start here |
 | --- | --- |
 | Tauri entry point and command registration | [lib.rs](frontend/src-tauri/src/lib.rs) |
-| Meeting persistence | Python sidecar: [db.py](python-backend/src/meetily_backend/db.py) (schema migrations), [meetings.py](python-backend/src/meetily_backend/meetings.py), [settings.py](python-backend/src/meetily_backend/settings.py); Rust [database/](frontend/src-tauri/src/database/) still serves summaries, import and retranscription |
+| Meeting persistence | Python sidecar: [db.py](python-backend/src/meetily_backend/db.py) (schema migrations), [meetings.py](python-backend/src/meetily_backend/meetings.py), [settings.py](python-backend/src/meetily_backend/settings.py); [transcription_jobs.py](python-backend/src/meetily_backend/transcription_jobs.py) (import, re-transcription); Rust [database/](frontend/src-tauri/src/database/) still serves onboarding and `open_meeting_folder` |
 | Recording commands and lifecycle | [recording_commands.rs](frontend/src-tauri/src/audio/recording_commands.rs), [recording_manager.rs](frontend/src-tauri/src/audio/recording_manager.rs) |
 | Device discovery and platform configuration | [devices/](frontend/src-tauri/src/audio/devices/) |
 | Audio permissions | [permissions.rs](frontend/src-tauri/src/audio/permissions.rs) |
 | Audio capture | [capture/](frontend/src-tauri/src/audio/capture/) |
 | Mixing, resampling, and VAD | [pipeline.rs](frontend/src-tauri/src/audio/pipeline.rs), [vad.rs](frontend/src-tauri/src/audio/vad.rs) |
 | Recording output | [recording_saver.rs](frontend/src-tauri/src/audio/recording_saver.rs) |
-| Transcription providers and workers | [transcription/](frontend/src-tauri/src/audio/transcription/) |
-| Whisper model loading and acceleration | [whisper_engine/](frontend/src-tauri/src/whisper_engine/) |
-| Parakeet model loading and inference | [parakeet_engine/](frontend/src-tauri/src/parakeet_engine/) |
+| Live transcription bridge (Rust → sidecar) | [transcription/bridge.rs](frontend/src-tauri/src/audio/transcription/bridge.rs) |
+| STT adapters, `WS /transcribe`, STT settings | [stt.py](python-backend/src/meetily_backend/stt.py), [transcribe.py](python-backend/src/meetily_backend/transcribe.py), [stt_settings.py](python-backend/src/meetily_backend/stt_settings.py) |
 | Summaries, templates and the LLM client (Python sidecar) | [summary.py](python-backend/src/meetily_backend/summary.py), [llm.py](python-backend/src/meetily_backend/llm.py), [llm_settings.py](python-backend/src/meetily_backend/llm_settings.py) |
 | Recording UI and shared frontend state | [page.tsx](frontend/src/app/page.tsx), [SidebarProvider.tsx](frontend/src/components/Sidebar/SidebarProvider.tsx), [RecordingStateContext.tsx](frontend/src/contexts/RecordingStateContext.tsx) |
 

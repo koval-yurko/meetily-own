@@ -1,7 +1,6 @@
 'use client';
 
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, ReactNode, useRef } from 'react';
-import { TranscriptModelProps } from '@/components/TranscriptSettings';
 import { SelectedDevices } from '@/components/DeviceSelection';
 import { configService, ModelConfig } from '@/services/configService';
 import { invoke } from '@tauri-apps/api/core';
@@ -11,7 +10,6 @@ import { BetaFeatures, BetaFeatureKey, loadBetaFeatures, saveBetaFeatures } from
 
 export interface StorageLocations {
   database: string;
-  models: string;
   recordings: string;
 }
 
@@ -42,17 +40,9 @@ interface ConfigContextType {
   setModelConfig: (config: ModelConfig | ((prev: ModelConfig) => ModelConfig)) => void;
   isModelConfigLoading: boolean;
 
-  // Transcript model configuration
-  transcriptModelConfig: TranscriptModelProps;
-  setTranscriptModelConfig: (config: TranscriptModelProps | ((prev: TranscriptModelProps) => TranscriptModelProps)) => void;
-
   // Device configuration
   selectedDevices: SelectedDevices;
   setSelectedDevices: (devices: SelectedDevices) => void;
-
-  // Language preference
-  selectedLanguage: string;
-  setSelectedLanguage: (lang: string) => void;
 
   // UI preferences
   showConfidenceIndicator: boolean;
@@ -83,26 +73,10 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
   const [isModelConfigLoading, setIsModelConfigLoading] = useState(true);
 
 
-  // Transcript model configuration state
-  const [transcriptModelConfig, setTranscriptModelConfig] = useState<TranscriptModelProps>({
-    provider: 'parakeet',
-    model: 'parakeet-tdt-0.6b-v3-int8',
-    apiKey: null
-  });
-
   // Device configuration state
   const [selectedDevices, setSelectedDevices] = useState<SelectedDevices>({
     micDevice: null,
     systemDevice: null
-  });
-
-  // Language preference state
-  const [selectedLanguage, setSelectedLanguage] = useState<string>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('primaryLanguage');
-      return saved || 'auto';
-    }
-    return 'auto';
   });
 
   // UI preferences state
@@ -135,38 +109,6 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
   const preferencesLoadedRef = useRef(false);
   const isLoadingRef = useRef(false);
 
-  // Load transcript configuration on mount
-  useEffect(() => {
-    const loadTranscriptConfig = async () => {
-      try {
-        const config = await configService.getTranscriptConfig();
-        if (config) {
-          console.log('[ConfigContext] Loaded saved transcript config:', config);
-          setTranscriptModelConfig({
-            provider: config.provider || 'parakeet',
-            model: config.model || 'parakeet-tdt-0.6b-v3-int8',
-            apiKey: config.apiKey || null
-          });
-        }
-      } catch (error) {
-        console.error('[ConfigContext] Failed to load transcript config:', error);
-      }
-    };
-    loadTranscriptConfig();
-  }, []);
-
-  // Sync language preference to Rust on mount (fixes startup desync bug)
-  useEffect(() => {
-    if (selectedLanguage) {
-      invoke('set_language_preference', { language: selectedLanguage })
-        .then(() => {
-          console.log('[ConfigContext] Synced language preference to Rust on startup:', selectedLanguage);
-        })
-        .catch(err => {
-          console.error('[ConfigContext] Failed to sync language preference to Rust on startup:', err);
-        });
-    }
-  }, []); 
 
   // Load the summary LLM settings once on mount
   useEffect(() => {
@@ -256,15 +198,13 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
       }
 
       // Load storage locations
-      const [dbDir, modelsDir, recordingsDir] = await Promise.all([
+      const [dbDir, recordingsDir] = await Promise.all([
         invoke<string>('get_database_directory'),
-        invoke<string>('whisper_get_models_directory'),
         invoke<string>('get_default_recordings_folder_path')
       ]);
 
       setStorageLocations({
         database: dbDir,
-        models: modelsDir,
         recordings: recordingsDir
       });
 
@@ -289,30 +229,14 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  // Wrapper for setSelectedLanguage that persists to localStorage and syncs to Rust
-  const handleSetSelectedLanguage = useCallback((lang: string) => {
-    setSelectedLanguage(lang);
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('primaryLanguage', lang);
-    }
-    // Sync with Rust in-memory state for live recording
-    invoke('set_language_preference', { language: lang }).catch(err =>
-      console.error('Failed to sync language preference to Rust:', err)
-    );
-  }, []);
-
   const value: ConfigContextType = useMemo(() => ({
     modelConfig,
     setModelConfig,
     isModelConfigLoading,
     isAutoSummary,
     toggleIsAutoSummary,
-    transcriptModelConfig,
-    setTranscriptModelConfig,
     selectedDevices,
     setSelectedDevices,
-    selectedLanguage,
-    setSelectedLanguage: handleSetSelectedLanguage,
     showConfidenceIndicator,
     toggleConfidenceIndicator,
     betaFeatures,
@@ -327,10 +251,7 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
     isModelConfigLoading,
     isAutoSummary,
     toggleIsAutoSummary,
-    transcriptModelConfig,
     selectedDevices,
-    selectedLanguage,
-    handleSetSelectedLanguage,
     showConfidenceIndicator,
     toggleConfidenceIndicator,
     betaFeatures,

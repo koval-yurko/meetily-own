@@ -1,5 +1,5 @@
 export { WelcomeStep } from './WelcomeStep';
 export { PermissionsStep } from './PermissionsStep';
-export { DownloadProgressStep } from './DownloadProgressStep';
+export { SttSettingsStep } from './SttSettingsStep';
 export { SetupOverviewStep } from './SetupOverviewStep';
 export { LlmSettingsStep } from './LlmSettingsStep';

@@ -1,11 +1,9 @@
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Runtime};
 use tauri_plugin_store::StoreExt;
-use log::{info, warn, error};
+use log::{info, warn};
 use anyhow::Result;
 
-use crate::state::AppState;
-use crate::database::repositories::setting::SettingsRepository;
 
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -13,13 +11,16 @@ pub struct OnboardingStatus {
     pub version: String,
     pub completed: bool,
     pub current_step: u8,
+    #[serde(default)]
     pub model_status: ModelStatus,
     pub last_updated: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
 pub struct ModelStatus {
-    pub parakeet: String,  // "downloaded" | "not_downloaded" | "downloading"
+    // Kept so status files of older versions still load; the app downloads no model (Phase 4).
+    #[serde(default)]
+    pub parakeet: String,
 }
 
 impl Default for OnboardingStatus {
@@ -28,9 +29,7 @@ impl Default for OnboardingStatus {
             version: "1.0".to_string(),
             completed: false,
             current_step: 1,
-            model_status: ModelStatus {
-                parakeet: "not_downloaded".to_string(),
-            },
+            model_status: ModelStatus::default(),
             last_updated: chrono::Utc::now().to_rfc3339(),
         }
     }
@@ -165,33 +164,19 @@ pub async fn reset_onboarding_status_cmd<R: Runtime>(
 #[tauri::command]
 pub async fn complete_onboarding<R: Runtime>(
     app: AppHandle<R>,
-    state: tauri::State<'_, AppState>,
 ) -> Result<(), String> {
     info!("Completing onboarding");
 
-    // Step 1: Save the transcription settings FIRST. The LLM settings are saved by the onboarding
-    // LLM step through the Python backend (PUT /settings/llm), with the key in the keychain.
-    let pool = state.db_manager.pool();
+    // The STT and LLM settings are saved by their onboarding steps through the Python backend
+    // (PUT /settings/stt, PUT /settings/llm), with the keys in the keychain. Rust writes no settings.
 
-    // Save transcription model config (parakeet provider) - always parakeet
-    if let Err(e) = SettingsRepository::save_transcript_config(
-        pool,
-        "parakeet",
-        crate::config::DEFAULT_PARAKEET_MODEL,
-    ).await {
-        error!("Failed to save transcription model config: {}", e);
-        return Err(format!("Failed to save transcription model config: {}", e));
-    }
-    info!("Saved transcription model config: provider=parakeet, model={}", crate::config::DEFAULT_PARAKEET_MODEL);
-
-    // Step 2: Only NOW mark onboarding as complete (after DB operations succeed)
+    // Mark onboarding as complete
     let mut status = load_onboarding_status(&app)
         .await
         .map_err(|e| format!("Failed to load onboarding status: {}", e))?;
 
     status.completed = true;
     status.current_step = 4; // Max step (4 on macOS with permissions, 3 on other platforms)
-    status.model_status.parakeet = "downloaded".to_string();
 
     save_onboarding_status(&app, &status)
         .await
@@ -222,5 +207,12 @@ mod tests {
         .expect("old onboarding status should remain compatible");
 
         assert_eq!(status.model_status.parakeet, "downloaded"); // old files with summary fields still load
+
+        // The frontend of Phase 4 sends no model_status.
+        let status: OnboardingStatus = serde_json::from_str(
+            r#"{"version": "1.0", "completed": false, "current_step": 4, "last_updated": "2026-12-12T00:00:00Z"}"#,
+        )
+        .unwrap();
+        assert_eq!((status.current_step, status.model_status.parakeet.as_str()), (4, ""));
     }
 }

@@ -1,6 +1,6 @@
 # Model interfaces: what Meetily needs from external STT and LLM services
 
-Status: proposal. No application code changed.
+Status: sections 2–9 implemented (LLM in Phase 3, STT in Phase 4).
 Date: 2026-12-06, services fixed and tested 2026-12-08.
 Related: [System Design section 9](system-design.md#9-external-stt-and-llm-no-local-models), [refactor plan](refactor-plan.md).
 
@@ -52,6 +52,8 @@ Messages from the sidecar to Rust:
 
 **Time mapping:** the sidecar sends only VAD speech to the STT service, so the connection time of the service ("seconds from the start of the connection") is not the recording time. The sidecar keeps 1 row for each chunk: `(connection_offset, audio_start_time)`. It converts each result time with this table before it sends the segment to Rust. A result that spans 2 chunks gets the start of the first chunk and the end of the last. After a reconnect (section 2.2), the table restarts at offset 0.
 
+Implemented in Phase 4: `python-backend/src/meetily_backend/transcribe.py` (the route) and `stt.py` (`TimeMap`, `ListenStream`); Rust side `frontend/src-tauri/src/audio/transcription/bridge.rs`. Each VAD chunk is 1 whole speech segment, so Rust always sends `speech_end: true`. Rust forwards only final segments: the recording screen keeps 1 entry per `sequence_id` and ignores later updates of it. Errors reach the UI as the Tauri event `transcription-unavailable` (not `transcription-error`, which stops a recording); the recording continues. Rust waits up to 30 s for `closed` after `end`.
+
 ---
 
 ## 2. Live STT
@@ -63,7 +65,7 @@ class StreamingSTT(Protocol):
     async def open(self, cfg: SttStreamConfig) -> "SttStream": ...
 
 class SttStream(Protocol):
-    async def send_audio(self, pcm16: bytes) -> None: ...   # 16-bit LE PCM, 16 kHz mono
+    async def send_audio(self, pcm16: bytes, start_s: float) -> None: ...  # 16-bit LE PCM, 16 kHz mono; start_s = recording time
     async def finalize(self) -> None: ...                   # make the open audio final (at a VAD speech end)
     def results(self) -> AsyncIterator["SttResult"]: ...    # partial and final results, in order
     async def finish(self) -> None: ...   # flush: all final text, then the iterator ends
@@ -73,7 +75,7 @@ class SttStream(Protocol):
 class SttResult:
     text: str
     is_final: bool
-    start_s: float             # connection time; the session maps it to recording time (section 1)
+    start_s: float             # recording time: the stream maps the connection time with its time table (section 1)
     end_s: float
     confidence: float | None
     language: str | None
@@ -122,6 +124,8 @@ Close codes: `1000` after `CloseStream`; `4400` bad query parameter (`bad_reques
 Cost and load: the first connection after an idle time starts a GPU container (1 to 4 minutes); the upgrade waits during the start, and after 280 s without an answer it gets HTTP `429` (retry in 30 s). The adapter calls `GET /health` (gateway, section 3.2) when a recording starts, to wake it. A live session uses the GPU for its whole length (L4, about $0.80 per hour). While a live session decodes, file jobs on the same service wait (live first).
 
 The adapter handles drops: on a close other than 1000, it opens a new connection and continues with the next chunk, and it reports a `transient` error once. Chunks sent while the connection was down are kept in a queue of up to 60 s. Older chunks are dropped and marked as a gap, so that re-transcription can fill them later from the saved recording.
+
+Phase 4 implementation details: because 1 stream can span several connections, the stream (not the session) owns the time table, and `send_audio` takes the recording time of the chunk. Audio that got no final on a connection that closed (a drop, or audio sent after `Reconnect` arrived) is sent again first on the next connection; a `CloseStream` that went to a closing connection is sent again too. On stop, the adapter does not wait for a new connection, and it waits at most 15 s for the close (a connection that is still opening during a cold start is dropped); what is left is filled by re-transcription. The first dropped speech (gap) and a stop timeout are reported as errors, so the app shows "Transcription unavailable" and offers re-transcription after stop.
 
 ---
 

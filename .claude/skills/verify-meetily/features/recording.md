@@ -20,12 +20,13 @@ A user starts a recording. Meetily captures the microphone and the system audio,
 
 Preconditions:
 
-- Onboarding completed ([onboarding.md](./onboarding.md)). Blocked on this project until Phase 4: the current app needs the Parakeet download for transcription, and no models may be installed. After Phase 4: STT settings that pass "Test connection".
+- Onboarding completed ([onboarding.md](./onboarding.md)) with STT settings that pass "Test connection" (the real gateway from `.env`, or the fake gateway).
 - Microphone and System Audio permission granted to `target/debug/meetily`.
 - A synthetic speech source: `say -o /tmp/meetily-verify/speech.aiff "This is a synthetic test meeting about the quarterly budget."`, played with `afplay` during the recording. The system audio path captures it.
 
-- **Start (sidebar).** Run `$C tree "Start Recording"`. If an `AXButton | Start Recording` exists, run `$C click AXButton "Start Recording"`. Otherwise use the main page mic button. Take its position from `$C tree AXButton` and report it.
-- **Live transcript.** Run `afplay /tmp/meetily-verify/speech.aiff`, then `$C wait-for "quarterly" 60` and `$C shot record-live`.
+- **Start.** The mic buttons have no accessible name. Take their position from a `shot` (2 pixels per point, plus the window origin from `$C tree AXGroup`). On 2026-12-12 the window origin was 314,129: the sidebar mic was at `click-at 345 311` and the main page mic at `click-at 897 749`; Stop during a recording at `click-at 921 752`.
+- **Live transcript.** Run `afplay /tmp/meetily-verify/speech.aiff`, then `$C wait-for "quarterly" 60` (fake gateway: `wait-for "final"`) and `$C shot record-live`.
+- **Transcription unavailable.** Stop the STT gateway during a recording (the fake one: kill its process). The toast "Transcription unavailable" shows for 10 s and the recording continues; the log has `Live transcription unavailable`. After Stop, the save toast says the live transcript was unavailable and the meeting page opens with "Retranscribe Meeting": press "Start Retranscription" and check the `transcripts` rows and `retranscribed_at` in `metadata.json`.
 - **Stop.** Find the stop control with `$C tree AXButton` (icon only, tooltip "Stop recording"). Press it, then run `$C wait-for "Recording saved successfully" 120` and `$C shot record-saved`.
 - **Side effects.**
   - `$C db "select id,title,created_at from meetings order by created_at desc limit 1"` shows the new row.
@@ -34,7 +35,8 @@ Preconditions:
 
 ## Gotchas
 
-- Not proven yet. The record, pause and stop controls are icon buttons whose text is only in tooltips. Expect unnamed `AXButton`s in `tree`.
+- The record, pause and stop controls are icon buttons whose text is only in tooltips. Expect unnamed `AXButton`s in `tree`.
+- Short toasts (for example "Retranscription complete!") can close before `wait-for` sees them. Check the database or the files instead.
 - The first recording triggers macOS permission dialogs for the dev binary. They are system dialogs, not part of the app window. A user must answer them.
 - `transcript-update` arrives only for speech that VAD selected. Silence gives no segments, which is correct behavior and not a failure.
 - The recording folder is set in Settings → Recordings ("Save Location"). Read it there if `~/Movies/meetily-own-recordings` is empty.

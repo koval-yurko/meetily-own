@@ -1,7 +1,6 @@
-// ISO 639-1 language codes supported by Whisper
+// ISO 639-1 language codes of the STT service (Whisper large-v3 turbo). It has no translate mode.
 export const LANGUAGES = [
-  { code: 'auto', name: 'Auto Detect (Original Language)' },
-  { code: 'auto-translate', name: 'Auto Detect (Translate to English)' },
+  { code: 'auto', name: 'Auto Detect' },
   { code: 'en', name: 'English' },
   { code: 'zh', name: 'Chinese' },
   { code: 'de', name: 'German' },

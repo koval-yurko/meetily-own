@@ -28,25 +28,21 @@ pub mod level_monitor;
 pub mod simple_level_monitor;
 pub mod buffer_pool;
 pub mod post_processor;
-pub mod hardware_detector;
 pub mod system_detector;
 pub mod system_audio_commands;
 pub mod device_monitor;  // NEW: Device disconnect/reconnect monitoring
 pub mod playback_monitor; // NEW: Playback device detection for BT warnings
 
-// Transcription module (provider abstraction, engine management, worker pool)
+// Live transcription bridge to the Python sidecar (WS /transcribe)
 pub mod transcription;
 
-// Shared utilities for import and retranscription
+// The recording start lock
 pub(crate) mod common;
 
 // Shared constants
 pub mod constants;
 
-// Retranscription module (re-process stored audio with different settings)
-pub mod retranscription;
-
-// Import module (import external audio files as new meetings)
+// Audio file selection and validation for the import (the import job runs in the Python sidecar)
 pub mod import;
 
 pub use devices::{
@@ -93,7 +89,6 @@ pub use recording_saver::RecordingSaver;
 pub use level_monitor::{AudioLevelMonitor, AudioLevelData, AudioLevelUpdate};
 pub use buffer_pool::{AudioBufferPool, PooledBuffer};
 pub use post_processor::{PostProcessor, PostProcessRequest, PostProcessResponse};
-pub use hardware_detector::{HardwareProfile, AdaptiveWhisperConfig, PerformanceTier, GpuType};
 pub use encode::{
     encode_single_audio, AudioInput
 };

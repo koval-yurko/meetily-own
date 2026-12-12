@@ -1,12 +1,13 @@
 "use client";
 
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { ButtonGroup } from '@/components/ui/button-group';
 import { Copy, FolderOpen, RefreshCw } from 'lucide-react';
 import Analytics from '@/lib/analytics';
 import { RetranscribeDialog } from './RetranscribeDialog';
 import { useConfig } from '@/contexts/ConfigContext';
+import { useRouter, useSearchParams } from 'next/navigation';
 
 
 interface TranscriptButtonGroupProps {
@@ -28,7 +29,20 @@ export function TranscriptButtonGroup({
   onRefetchTranscripts,
 }: TranscriptButtonGroupProps) {
   const { betaFeatures } = useConfig();
-  const [showRetranscribeDialog, setShowRetranscribeDialog] = useState(false);
+  // `retranscribe=1`: the live transcript of this recording failed; the stop flow offers the batch API.
+  const searchParams = useSearchParams();
+  const offeredInUrl = searchParams?.get('retranscribe') === '1';
+  const [offered] = useState(offeredInUrl); // kept after the parameter is removed below
+  const [showRetranscribeDialog, setShowRetranscribeDialog] = useState(offered);
+  const canRetranscribe = (betaFeatures.importAndRetranscribe || offered) && meetingId && meetingFolderPath;
+  const router = useRouter();
+  // Offer once: drop the parameter, so a reload or a later visit does not open the dialog again.
+  useEffect(() => {
+    if (!offeredInUrl || !searchParams) return;
+    const rest = new URLSearchParams(searchParams.toString());
+    rest.delete('retranscribe'); // keep id and source
+    router.replace(`/meeting-details?${rest.toString()}`);
+  }, [offeredInUrl, searchParams, router]);
 
   const handleRetranscribeComplete = useCallback(async () => {
     // Refetch transcripts to show the updated data
@@ -69,7 +83,7 @@ export function TranscriptButtonGroup({
           <span className="hidden @[22rem]:inline">Recording</span>
         </Button>
 
-        {betaFeatures.importAndRetranscribe && meetingId && meetingFolderPath && (
+        {canRetranscribe && (
           <Button
             size="sm"
             variant="outline"
@@ -86,12 +100,12 @@ export function TranscriptButtonGroup({
         )}
       </ButtonGroup>
 
-      {betaFeatures.importAndRetranscribe && meetingId && meetingFolderPath && (
+      {canRetranscribe && (
         <RetranscribeDialog
           open={showRetranscribeDialog}
           onOpenChange={setShowRetranscribeDialog}
-          meetingId={meetingId}
-          meetingFolderPath={meetingFolderPath}
+          meetingId={meetingId!}
+          meetingFolderPath={meetingFolderPath!}
           onComplete={handleRetranscribeComplete}
         />
       )}

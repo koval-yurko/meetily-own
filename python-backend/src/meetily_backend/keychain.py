@@ -5,6 +5,7 @@ from keyring.errors import PasswordDeleteError
 
 SERVICE = "work.kovalchuk.yurii.meetily-own-preview"  # the app identifier in tauri.conf.json
 LLM_ACCOUNT = "llm-api-key"
+STT_ACCOUNT = "stt-api-key"
 
 
 def get(account: str) -> str | None:

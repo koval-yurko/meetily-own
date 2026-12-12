@@ -6,7 +6,17 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from . import __version__, llm_settings, meetings, settings, summary, summary_language
+from . import (
+    __version__,
+    llm_settings,
+    meetings,
+    settings,
+    stt_settings,
+    summary,
+    summary_language,
+    transcribe,
+    transcription_jobs,
+)
 from .db import Database, DatabaseNotReady
 from .deps import get_db
 
@@ -19,7 +29,9 @@ def create_app(token: str, data_dir: Path | None = None, ffmpeg_path: Path | Non
     app.state.data_dir = data_dir
     app.state.ffmpeg_path = ffmpeg_path
     app.state.db = Database(data_dir)
+    app.state.token = token  # WS /transcribe checks it itself: the http middleware does not run for WebSockets
     fail_interrupted = summary.setup(app, app.state.db)
+    transcription_jobs.setup(app, app.state.db)
 
     def after_migrate(conn):
         llm_settings.move_keys_to_keychain(conn)
@@ -64,5 +76,8 @@ def create_app(token: str, data_dir: Path | None = None, ffmpeg_path: Path | Non
     app.include_router(llm_settings.router)
     app.include_router(summary.router)
     app.include_router(summary_language.router)
+    app.include_router(stt_settings.router)
+    app.include_router(transcribe.router)
+    app.include_router(transcription_jobs.router)
 
     return app

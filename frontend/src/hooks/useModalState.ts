@@ -1,22 +1,20 @@
 import { useState, useEffect, useCallback } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { toast } from 'sonner';
-import { TranscriptModelProps } from '@/components/TranscriptSettings';
 import type { TranscriptionErrorPayload } from '@/services/transcriptService';
+
+/** sessionStorage flag: the live transcript of the current recording failed. */
+export const TRANSCRIPTION_UNAVAILABLE_KEY = 'transcription_unavailable';
 
 export type ModalType =
   | 'modelSettings'
   | 'deviceSettings'
-  | 'languageSettings'
-  | 'modelSelector'
   | 'errorAlert'
   | 'chunkDropWarning';
 
 interface ModalState {
   modelSettings: boolean;
   deviceSettings: boolean;
-  languageSettings: boolean;
-  modelSelector: boolean;
   errorAlert: boolean;
   chunkDropWarning: boolean;
 }
@@ -24,7 +22,6 @@ interface ModalState {
 interface ModalMessages {
   errorAlert: string;
   chunkDropWarning: string;
-  modelSelector: string;
 }
 
 interface UseModalStateReturn {
@@ -41,16 +38,13 @@ interface UseModalStateReturn {
  *
  * Features:
  * - Unified modal state management
- * - Event listeners for chunk drops, transcription errors, model downloads
- * - Auto-close on model download completion
+ * - Event listeners for chunk drops, transcription errors and an unavailable live transcript
  */
-export function useModalState(transcriptModelConfig?: TranscriptModelProps): UseModalStateReturn {
+export function useModalState(): UseModalStateReturn {
   // Modal visibility state
   const [modals, setModals] = useState<ModalState>({
     modelSettings: false,
     deviceSettings: false,
-    languageSettings: false,
-    modelSelector: false,
     errorAlert: false,
     chunkDropWarning: false,
   });
@@ -59,7 +53,6 @@ export function useModalState(transcriptModelConfig?: TranscriptModelProps): Use
   const [messages, setMessages] = useState<ModalMessages>({
     errorAlert: '',
     chunkDropWarning: '',
-    modelSelector: '',
   });
 
   // Show modal with optional message
@@ -67,7 +60,7 @@ export function useModalState(transcriptModelConfig?: TranscriptModelProps): Use
     setModals(prev => ({ ...prev, [name]: true }));
 
     // Set message if provided
-    if (message && (name === 'errorAlert' || name === 'chunkDropWarning' || name === 'modelSelector')) {
+    if (message && (name === 'errorAlert' || name === 'chunkDropWarning')) {
       setMessages(prev => ({ ...prev, [name]: message }));
     }
   }, []);
@@ -77,7 +70,7 @@ export function useModalState(transcriptModelConfig?: TranscriptModelProps): Use
     setModals(prev => ({ ...prev, [name]: false }));
 
     // Clear message when closing
-    if (name === 'errorAlert' || name === 'chunkDropWarning' || name === 'modelSelector') {
+    if (name === 'errorAlert' || name === 'chunkDropWarning') {
       setMessages(prev => ({ ...prev, [name]: '' }));
     }
   }, []);
@@ -87,15 +80,12 @@ export function useModalState(transcriptModelConfig?: TranscriptModelProps): Use
     setModals({
       modelSettings: false,
       deviceSettings: false,
-      languageSettings: false,
-      modelSelector: false,
       errorAlert: false,
       chunkDropWarning: false,
     });
     setMessages({
       errorAlert: '',
       chunkDropWarning: '',
-      modelSelector: '',
     });
   }, []);
 
@@ -135,18 +125,10 @@ export function useModalState(transcriptModelConfig?: TranscriptModelProps): Use
         console.log('Setting up transcription-error listener...');
         unlistenFn = await listen<TranscriptionErrorPayload>('transcription-error', (event) => {
           console.log('Transcription error received:', event.payload);
-          const { userMessage, actionable } = event.payload;
-
-          if (actionable) {
-            // This is a model-related error that requires user action
-            showModal('modelSelector', userMessage);
-          } else {
-            // Show toast instead of modal for non-actionable errors (consistent with sidebar)
-            toast.error('', {
-              description: userMessage,
-              duration: 5000,
-            });
-          }
+          toast.error('', {
+            description: event.payload.userMessage,
+            duration: 5000,
+          });
         });
         console.log('Transcription error listener setup complete');
       } catch (error) {
@@ -164,31 +146,20 @@ export function useModalState(transcriptModelConfig?: TranscriptModelProps): Use
     };
   }, [showModal]);
 
-  // Listen for model download completion to auto-close modal
+  // The live STT (sidecar or service) failed: the recording continues and saves; the stop flow
+  // then offers a re-transcription through the batch API (useRecordingStop).
   useEffect(() => {
-    const setupDownloadListeners = async () => {
-      const unlisteners: (() => void)[] = [];
-
-      // Listen for Whisper model download complete
-      const unlistenWhisper = await listen<{ modelName: string }>('model-download-complete', (event) => {
-        const { modelName } = event.payload;
-        console.log('[useModalState] Whisper model download complete:', modelName);
-
-        // Auto-close modal if the downloaded model matches the selected one
-        if (transcriptModelConfig?.provider === 'localWhisper' && transcriptModelConfig?.model === modelName) {
-          toast.success('Model ready! Closing window...', { duration: 1500 });
-          setTimeout(() => hideModal('modelSelector'), 1500);
-        }
+    const unlisten = listen<{ kind: string; message: string }>('transcription-unavailable', (event) => {
+      sessionStorage.setItem(TRANSCRIPTION_UNAVAILABLE_KEY, '1');
+      toast.warning('Transcription unavailable', {
+        description: `${event.payload.message} The recording continues; you can re-transcribe it after you stop.`,
+        duration: 10000,
       });
-      unlisteners.push(unlistenWhisper);
-
-      return () => {
-        unlisteners.forEach(unsub => unsub());
-      };
+    });
+    return () => {
+      unlisten.then(fn => fn());
     };
-
-    setupDownloadListeners();
-  }, [transcriptModelConfig, hideModal]);
+  }, []);
 
   return {
     modals,
