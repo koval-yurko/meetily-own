@@ -45,7 +45,9 @@ MEETILY_BACKEND_URL=http://127.0.0.1:5170 MEETILY_BACKEND_TOKEN=dev pnpm run tau
 
 When `MEETILY_BACKEND_URL` is set, the app does not start the sidecar. Run the backend tests with `uv run pytest` in `python-backend/`.
 
-Summaries: the sidecar calls the OpenAI-compatible LLM from Settings → Summary (base URL and model in the database, API key in the macOS keychain, service `work.kovalchuk.yurii.meetily-own-preview`). In dev (`uv run`, and the placeholder from `scripts/stage-backend-dev.sh`, which loads the repository `.env`), `CLAUDE_OCP_URL`, `CLAUDE_OCP_KEY`, `CLAUDE_OCP_MODEL` and `CLAUDE_OCP_CONTEXT_TOKENS` override the settings. Release builds ignore them. See [Model interfaces section 9](architecture/model-interfaces.md#9-local-env-variables).
+Summaries: the sidecar calls the OpenAI-compatible LLM from Settings → Summary (base URL and model in the database, API key in the macOS keychain, service `work.kovalchuk.yurii.meetily-own-preview`). In dev (`uv run`, and the placeholder from `scripts/stage-backend-dev.sh`, which loads the repository `.env`), `CLAUDE_OCP_URL`, `CLAUDE_OCP_KEY`, `CLAUDE_OCP_MODEL` and `CLAUDE_OCP_CONTEXT_TOKENS` override the settings. Release builds ignore them.
+
+Transcription: the sidecar calls the STT-B gateway from Settings → Transcription (gateway URL, language and speakers in the database, API key in the macOS keychain). In dev, `STT_BASE_URL`, `STT_STREAM_API_KEY`, `STT_LANGUAGE` and `STT_DIARIZE` from `.env` override the settings; then the gateway URL saved in Settings has no effect. The sidecar uses the bundled `ffmpeg` (`--ffmpeg-path`) for imports and re-transcriptions. For tests, `python-backend/tests/fakes/fake_stt_server.py` is a fake gateway. See [Model interfaces section 9](architecture/model-interfaces.md#9-local-env-variables).
 
 The sidecar owns the database schema: it runs the migrations in `python-backend/src/meetily_backend/migrations/` on `<data-dir>/meeting_minutes.sqlite` at start, and keeps the sqlx history table `_sqlx_migrations`. Add a new migration there as `<version>_<description>.sql`; never edit an applied one (the checksum check refuses it). The sidecar never creates the file: the Rust app creates or imports it during onboarding and then calls `POST /database/migrate`. Without `--data-dir`, the meetings and settings routes answer 503.
 
@@ -77,7 +79,7 @@ Append `logs-dev/` for development builds or `logs/` for release builds. If the 
 
 `RUST_LOG` does not control Meetily's configured application logger; build tools or dependencies may handle it separately.
 
-Inspect the terminal's Rust logs and the desktop app's developer tools when diagnosing frontend/native interaction. For audio problems, inspect the pipeline and transcription-worker summaries for dropped samples, speech-segment statistics, queue depth, and failures. Use synthetic audio and redact sensitive data before sharing diagnostics.
+Inspect the terminal's Rust logs and the desktop app's developer tools when diagnosing frontend/native interaction. For audio problems, inspect the pipeline summaries and the transcription bridge lines (`Live transcription ...`) for dropped samples, speech-segment statistics, queue depth, and failures. Use synthetic audio and redact sensitive data before sharing diagnostics.
 
 The `clean_run.sh` and Windows wrapper scripts are alternative launch paths, but inspect them before use: clean-run scripts can remove frontend dependencies and generated output. After sidecar preparation, prefer the commands above when you do not need a clean rebuild.
 

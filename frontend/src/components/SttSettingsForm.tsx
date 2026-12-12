@@ -133,6 +133,10 @@ export function SttSettingsForm({ onSave, layout = 'inline' }: SttSettingsFormPr
         </div>
       )}
 
+      {isTesting && (
+        <p className="text-xs text-gray-500">A service that was idle can take 1 to 4 minutes to start.</p>
+      )}
+
       <div className="flex justify-end gap-2">
         <Button type="button" variant="outline" disabled={isTesting} onClick={() => void testConnection()}>
           {isTesting ? 'Testing...' : 'Test connection'}

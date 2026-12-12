@@ -584,11 +584,11 @@ class TestResult:
     message: str
 
 
-async def check_connection(cfg: SttConfig, timeout: float = TEST_TIMEOUT) -> TestResult:
-    """/health, then a 1 s silent WAV through the batch API, then the live socket (Status ready,
-    1 s of silence, CloseStream, close 1000)."""
+async def check_connection(cfg: SttConfig, timeout: float = TEST_TIMEOUT, health_timeout: float = HEALTH_TIMEOUT) -> TestResult:
+    """/health (up to 300 s: it starts a cold GPU container, section 6), then a 1 s silent WAV through
+    the batch API, then the live socket (Status ready, 1 s of silence, CloseStream, close 1000)."""
     try:
-        await check_health(cfg, timeout)
+        await check_health(cfg, health_timeout)
         await BatchSTT(warming_wait=0, retry_delays=()).transcribe_bytes(silent_wav(), "silence.wav", cfg, timeout)
         stream = await ListenStream(cfg, connect_timeout=timeout, warming_wait=0).open()
         await stream.send_audio(b"\0\0" * SAMPLE_RATE, 0.0)
