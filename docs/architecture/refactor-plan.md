@@ -33,8 +33,9 @@ This document lists the phases and steps of the refactor in order. The System De
 | [3](#phase-3-summaries-and-llm-providers) | Summaries through an external LLM only, in Python | `summary/`, provider folders, built-in model, `llama-helper` | 1–2 weeks |
 | [4](#phase-4-transcription) | Transcription through an external STT service; Rust streams speech chunks to Python | `whisper_engine/`, `parakeet_engine/`, transcription providers, model downloads | 2–3 weeks |
 | [5](#phase-5-cleanup) | Delete dead code, update the docs | Old and unused modules | 1 week |
+| [6](#phase-6-rust-does-native-work-only) | First launch and legacy import in Python; delete `backend/` | `database/`, `sqlx`, the profile commands | 2–3 days |
 
-Phases 1–5 are phases 0–4 of the [research report](../research/python-backend-sidecar.md#6-migration-plan). Phase 0 is new.
+Phases 1–5 are phases 0–4 of the [research report](../research/python-backend-sidecar.md#6-migration-plan). Phases 0 and 6 are new.
 
 ```mermaid
 flowchart LR
@@ -43,6 +44,7 @@ flowchart LR
     p2 --> p3["3. Summaries<br/>+ LLM"]
     p3 --> p4["4. External STT<br/>(STT-B: /v1/listen + batch)"]
     p4 --> p5["5. Cleanup"]
+    p5 --> p6["6. Rust: native<br/>work only"]
 ```
 
 ---
@@ -399,3 +401,34 @@ Measured with a local release build signed with the Developer ID (no notarizatio
 | App quit (AppleScript `quit`, 3 runs) | No `meetily-own-backend` process stays | Same |
 
 The start time did not change: the Python sidecar sets it, not the Rust binary.
+
+## Phase 6: Rust does native work only
+
+After Phase 5, the only data code left in Rust was the first launch and the legacy-database import (`database/`). It kept `sqlx` and split the database between Rust (create or import the file) and Python (schema, migrations, queries). This phase moves the rest to the sidecar. Then Rust does native work only: audio capture, mixing, VAD, the recording file, the tray, the permissions and the sidecar process.
+
+Steps:
+
+1. Move the first launch and the legacy import to sidecar routes, and call them from the frontend with `backendFetch()`. Keep in Rust only what needs native APIs (open a folder in Finder).
+2. Remove `database/`, `state.rs` and `sqlx` from Rust. Keep the migration path for existing user databases (owner decision).
+3. Delete `backend/` (the unsupported FastAPI archive) and the `backend/whisper.cpp` submodule. Update `AGENTS.md`, `README.md` and `CONTRIBUTING.md`.
+4. Redraw `target-architecture.drawio(.svg)` for the final architecture.
+
+Done when:
+
+- Rust has no `sqlx` and no `database/` module.
+- A fresh install and an import of an old `meeting_minutes.db` work in the dev app.
+- `cargo test`, `uv run pytest` and `bun test` pass. The docs and diagrams match the code.
+
+Done 2026-12-13 (branch `kanban/phase-6-rust-does-native-audio-only-move-df278f`): steps 1-4 done.
+
+- New sidecar module [database_setup.py](../../python-backend/src/meetily_backend/database_setup.py): `GET /database/status` (`exists`: false on the first launch; `directory`: the data dir for Settings) and `POST /database/setup`. Setup imports the first legacy database it finds (`/opt/homebrew/var/meetily/`, `/usr/local/var/meetily/`, then `<data-dir>/meeting_minutes.db`), or creates a new one with the default `settings` row. It builds `meeting_minutes.sqlite.tmp`, runs all migrations and renames the file at the end, so a failed import leaves no file. A lock stops 2 calls at once. `POST /database/migrate` is removed (no caller).
+- 2 kinds of legacy file. A file of the Rust/sqlx app (it has `_sqlx_migrations`) is copied with the SQLite backup API (it also takes pages still in the `-wal` file), then migrated. A file of the old FastAPI backend has no migration history, and its schema already has `folder_path` and the audio times, so migration 3 failed with "duplicate column name" (also in the old Rust flow, which used the same migrations). Its rows now go into a new, migrated file, column by column for the columns that both schemas have. `transcript_settings` is not copied: it holds settings of removed local models and plain-text keys that migration `20261212` clears. The old LLM keys in `settings` are removed after the copy, as for any migrated file (`move_keys_to_keychain`).
+- Frontend: `OnboardingContext` calls `POST /database/setup` on mount and `GET /database/status`; `ConfigContext` reads the data dir from `GET /database/status`. The unused `DatabaseImport/` components (`LegacyDatabaseImport`, `HomebrewDatabaseDetector`; nothing imported them) are deleted, and with them the commands `select_legacy_database_path` and `detect_legacy_database`.
+- Rust: `database/`, `state.rs`, `api/commands.rs` and `sqlx` are deleted. `api.rs` keeps `open_meeting_folder` (it reads `folder_path` from `GET /meetings/{id}/metadata` through the new `backend_sidecar::get_json`, which percent-encodes each path segment), `open_database_folder` and `open_external_url`. The meeting-end analytics read the summary model from `GET /settings/model`. The profile commands (`api_get_profile`, `api_save_profile`, `api_update_profile`) and `test_backend_connection`/`debug_backend_connection` are deleted, not moved: no frontend code called them, and they called the server of the deleted `backend/` on port 5167. The unused `url_origin_for_log` went with them.
+- `backend/` (860 KB) and `.gitmodules` (only `backend/whisper.cpp`) are deleted.
+
+Verified 2026-12-13 on the dev Mac: `cargo build` has no warnings; `cargo test` 111 passed, 2 ignored (Phase 5: 110; 1 new test for `route_url`), and the 4 tests in `tests/` pass (`unused_dependencies.rs` now passes without `sqlx`); `uv run pytest` 70 passed (7 setup tests replace the 1 test of `/database/migrate`, with the schema of the old FastAPI backend as a fixture); `bun test --isolate ./tests` 87 passed.
+
+- Dev app, fresh install ([verify-meetily](../../.claude/skills/verify-meetily/SKILL.md), `reset-data`): the sidecar created `meeting_minutes.sqlite` with 11 migrations and the default `settings` row (`custom-openai`). Onboarding finished, and Settings showed the storage paths.
+- Dev app, import: a synthetic `meeting_minutes.db` made with the old FastAPI backend's own `DatabaseManager` (1 meeting with `folder_path`, 1 transcript, `settings`) in the data dir. Onboarding imported it (11 migrations, settings kept), the meeting showed in the sidebar with its transcript, and "Open Recording Folder" opened its folder in Finder. Before the fix above, the same file left no `.sqlite` and the onboarding went on, as designed for a failed import.
+- Dev app, import again after the `transcript_settings` change: the synthetic file also had a plain-text `openaiApiKey` in `settings` and a Deepgram row with a key in `transcript_settings`. After the import, `settings.openaiApiKey` is NULL, `transcript_settings` has 0 rows, neither key is in the bytes of `meeting_minutes.sqlite`, and the source `meeting_minutes.db` is unchanged. The STT step of onboarding showed the gateway from `.env`, not the old Deepgram setting.

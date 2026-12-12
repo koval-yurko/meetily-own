@@ -2,12 +2,13 @@ import logging
 import hmac
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from . import (
     __version__,
+    database_setup,
     llm_settings,
     meetings,
     settings,
@@ -18,7 +19,6 @@ from . import (
     transcription_jobs,
 )
 from .db import Database, DatabaseNotReady
-from .deps import get_db
 
 # The WebView origins of the Tauri app: the bundled app (macOS) and `tauri dev` (devUrl in tauri.conf.json).
 TAURI_ORIGINS = ["tauri://localhost", "http://localhost:3118"]
@@ -41,7 +41,7 @@ def create_app(token: str, data_dir: Path | None = None, ffmpeg_path: Path | Non
     try:
         app.state.db.connect().close()  # run the migrations at start when the file exists
     except DatabaseNotReady:
-        pass  # first launch: the migrations run on the first request after the app creates the file
+        pass  # first launch: POST /database/setup creates the file in onboarding
     except Exception:
         # Keep /health up; each database request then returns the error (500) instead of a restart loop.
         logging.getLogger(__name__).exception("Database migration failed")
@@ -66,11 +66,7 @@ def create_app(token: str, data_dir: Path | None = None, ffmpeg_path: Path | Non
     async def health():
         return {"status": "ok", "version": __version__}
 
-    @app.post("/database/migrate")
-    def migrate_database(db=Depends(get_db)):
-        """The Rust app calls this after it creates or imports the database file."""
-        return {"status": "ok"}
-
+    app.include_router(database_setup.router)
     app.include_router(meetings.router)
     app.include_router(settings.router)
     app.include_router(llm_settings.router)

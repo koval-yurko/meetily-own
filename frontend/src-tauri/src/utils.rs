@@ -53,48 +53,13 @@ pub(crate) fn bounded_log_line(arguments: std::fmt::Arguments<'_>) -> String {
     line.finish()
 }
 
-pub(crate) fn url_origin_for_log(raw: &str) -> String {
-    let Ok(url) = url::Url::parse(raw) else {
-        return "<invalid-url>".to_string();
-    };
-    let Some(host) = url.host_str() else {
-        return "<invalid-url>".to_string();
-    };
-
-    match url.port() {
-        Some(port) => format!("{}://{}:{}", url.scheme(), host, port),
-        None => format!("{}://{}", url.scheme(), host),
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{bounded_log_line, url_origin_for_log, MAX_LOG_RECORD_CHARS};
+    use super::{bounded_log_line, MAX_LOG_RECORD_CHARS};
 
     #[test]
-    fn logging_helpers_bound_content_and_strip_url_secrets() {
-        assert_eq!(
-            url_origin_for_log("https://user:secret@example.com:8443/path?token=secret#fragment"),
-            "https://example.com:8443"
-        );
-        assert_eq!(url_origin_for_log("mailto:person@example.com"), "<invalid-url>");
+    fn bounded_log_line_strips_control_chars_and_caps_length() {
         assert_eq!(bounded_log_line(format_args!("a\r\nb")), "a  b");
-
-        let endpoint = "https://user:ENDPOINT_SECRET@example.com/path?token=QUERY_SECRET";
-        let line = bounded_log_line(format_args!(
-            "endpoint_origin={}, response_bytes={}, meeting_name_configured={}",
-            url_origin_for_log(endpoint),
-            "REMOTE_BODY_SECRET".len(),
-            Some("MEETING_TITLE_SECRET").is_some()
-        ));
-        for marker in [
-            "ENDPOINT_SECRET",
-            "QUERY_SECRET",
-            "REMOTE_BODY_SECRET",
-            "MEETING_TITLE_SECRET",
-        ] {
-            assert!(!line.contains(marker));
-        }
 
         let oversized = "x".repeat(10_000_001);
         let line = bounded_log_line(format_args!("{}\r\n", oversized));

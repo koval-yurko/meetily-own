@@ -2,7 +2,7 @@
   <root>
     <mxCell id="0"/>
     <mxCell id="1" parent="0"/>
-    <mxCell id="title" value="&lt;b&gt;Meetily today: Tauri app with all logic in Rust&lt;/b&gt;" style="text;html=1;fontSize=18;align=left;" vertex="1" parent="1">
+    <mxCell id="title" value="&lt;b&gt;Meetily before the refactor (2026-12-06): Tauri app with all logic in Rust&lt;/b&gt;" style="text;html=1;fontSize=18;align=left;" vertex="1" parent="1">
       <mxGeometry x="20" y="20" width="600" height="30" as="geometry"/>
     </mxCell>
     <mxCell id="user" value="User" style="shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;html=1;" vertex="1" parent="1">

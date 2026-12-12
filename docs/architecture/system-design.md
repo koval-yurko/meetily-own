@@ -1,6 +1,6 @@
 # Meetily System Design: current Rust core and target Python sidecar
 
-Status: implemented. Phases 0-5 of the [refactor plan](refactor-plan.md) are done (updated 2026-12-12). The app now has the target design: macOS only, the Python sidecar, external STT and LLM, no local models and no GPU code. The sections and columns named "current" describe the app before the refactor (2026-12-06). They are kept as the design record.
+Status: implemented. Phases 0-6 of the [refactor plan](refactor-plan.md) are done (updated 2026-12-13). The app now has the target design: macOS only, the Python sidecar, external STT and LLM, no local models and no GPU code. The sections and columns named "current" describe the app before the refactor (2026-12-06). They are kept as the design record.
 Date: 2026-12-06.
 Decision (2026-12-06): the target uses **external** speech-to-text and an **external** LLM. The app ships and downloads **no models**. See [section 9](#9-external-stt-and-llm-no-local-models).
 Decisions (2026-12-06): **macOS only** (Apple Silicon); **no upstream sync** with Meetily; the app is signed with the owner's **Developer ID** and notarized (changed 2026-12-10 from a self-signed certificate, see [section 8.2](#82-target-own-update-channel)).
@@ -70,9 +70,9 @@ The STT client talks to the external STT service over WebSocket (live) and HTTPS
 | --- | --- | --- |
 | WebView UI | Next.js + React (no change in stack) | Screens. Recording control through Rust; data and summaries through Python HTTP |
 | Rust shell | Tauri 2, smaller `frontend/src-tauri` | Window, tray, updater, permissions, audio capture, mix, VAD, recording save, sidecar lifecycle |
-| Python sidecar (new) | FastAPI + uvicorn, frozen with PyInstaller as `meetily-own-backend-<target-triple>` | Database, clients for the external STT and LLM services, summaries, provider settings, search. No ML libraries, no GPU |
+| Python sidecar (new) | FastAPI + uvicorn, frozen with PyInstaller as `meetily-own-backend-<target-triple>` | Database (first launch, legacy import, migrations, all queries; since Phase 6 Rust has no database code), clients for the external STT and LLM services, summaries, provider settings, search. No ML libraries, no GPU |
 | `ffmpeg` | Same command-line binary (no change) | Same jobs for Rust; Python also runs it for import and re-transcription |
-| SQLite | Same `meeting_minutes.db` file and schema | Owned by Python after the move |
+| SQLite | `meeting_minutes.sqlite`, same schema; an old `meeting_minutes.db` is imported in onboarding | Owned by Python |
 | External STT and LLM services | Outside the app (cloud or self-hosted) | Speech-to-text and summaries. Base URL, model name and API key per service in Settings |
 
 There are no model files and no GPU libraries in the target. `llama-helper`, Whisper and Parakeet go away.
@@ -221,7 +221,7 @@ flowchart TB
     repo --> sqlite
 ```
 
-The folder names in 3.3 are a proposal. They follow the layout of the legacy `backend/app/` and of voicebox `backend/routes/`.
+The folder names in 3.3 are a proposal. They follow the layout of the former legacy `backend/app/` (deleted in Phase 6) and of voicebox `backend/routes/`.
 
 ---
 

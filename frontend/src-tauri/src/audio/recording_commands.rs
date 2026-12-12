@@ -10,7 +10,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
 };
-use tauri::{AppHandle, Emitter, Manager, Runtime};
+use tauri::{AppHandle, Emitter, Runtime};
 use tokio::task::JoinHandle;
 
 use super::{
@@ -839,14 +839,10 @@ async fn stop_recording_for_session<R: Runtime>(
         let (transcription_provider, transcription_model) = ("stt-b".to_string(), "whisper-large-v3-turbo".to_string());
 
         // Get summary model info from API
-        let summary_config = match app.try_state::<crate::state::AppState>() {
-            Some(state) => crate::database::repositories::setting::SettingsRepository::get_model_config(state.db_manager.pool())
-                .await
-                .ok()
-                .flatten()
-                .map(|config| (config.provider, config.model)),
-            None => None,
-        };
+        let summary_config = crate::backend_sidecar::get_json(&app, &["settings", "model"])
+            .await
+            .ok()
+            .and_then(|config| Some((config.get("provider")?.as_str()?.to_string(), config.get("model")?.as_str()?.to_string())));
 
         let (summary_provider, summary_model) = summary_config
             .unwrap_or_else(|| ("unknown".to_string(), "unknown".to_string()));
