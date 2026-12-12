@@ -285,7 +285,7 @@ Status 2026-12-11 (branch `kanban/phase-3-summaries-and-llm-providers-in-t-da350
 
 Verified 2026-12-11 on the dev Mac (macOS 26.6.1, Apple Silicon):
 
-- Tests: `uv run pytest` 34 passed (adapter against a fake OpenAI-compatible server on a real port, SSE job, wrong key, no network, cancel, keychain with an in-memory backend, key move, templates, languages); `cargo test` 185 passed (the summary tests left with the Rust code); `bun test --isolate ./tests` 87 passed.
+- Tests: `uv run pytest` 34 passed (adapter against a fake OpenAI-compatible server on a real port, SSE job, wrong key, no network, cancel, keychain with an in-memory backend, key move, templates, languages); `cargo test` 185 passed (the summary tests left with the Rust code); `bun test --isolate ./tests` 85 passed.
 - Own endpoint (`CLAUDE_OCP_URL`, model `claude-sonnet-5-5` from `CLAUDE_OCP_MODEL`): "Test connection" listed 15 models and `stream: true` works. The endpoint answers `text/event-stream`, but sends the text in 1 delta at the end, so the screen shows progress per step, not per word. In the dev app, "Regenerate Summary" on a synthetic meeting (Import Audio of `say` speech) made the summary in 4.0 s; the summary title renamed the meeting; the transcript rows did not change; the app log does not contain the key.
 - Failure: with the LLM server stopped, the app showed "Error generating summary" and the toast "The LLM service is not reachable. Check the base URL and the network."; the transcript rows were byte-identical and the previous summary was restored. A wrong key in "Test connection" shows "The LLM service refused the API key. Check the API key in Settings."
 - Settings → Summary saved the base URL and model in `settings` (no key) and the key in the keychain.
