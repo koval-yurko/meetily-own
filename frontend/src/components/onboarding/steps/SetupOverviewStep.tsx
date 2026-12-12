@@ -26,7 +26,7 @@ export function SetupOverviewStep() {
     },
     {
       number: 2,
-      title: 'Download Transcription Engine',
+      title: 'Connect your transcription service',
     },
   ];
 
@@ -37,7 +37,7 @@ export function SetupOverviewStep() {
   return (
     <OnboardingContainer
       title="Setup Overview"
-      description="Meetily-Own needs an OpenAI-compatible LLM endpoint for summaries and a downloaded transcription model."
+      description="Meetily-Own uses 2 external services: an OpenAI-compatible LLM endpoint for summaries and an STT gateway for transcripts. Nothing is downloaded."
       step={2}
       totalSteps={isMac ? 5 : 4}
     >

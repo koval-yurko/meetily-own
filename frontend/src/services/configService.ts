@@ -6,7 +6,6 @@
  */
 
 import { invoke } from '@tauri-apps/api/core';
-import { TranscriptModelProps } from '@/components/TranscriptSettings';
 import { backendFetch, jsonBody } from '@/services/backendService';
 
 /** The summary LLM: one OpenAI-compatible endpoint. The API key stays in the macOS keychain. */
@@ -56,6 +55,31 @@ export interface LlmTestResult {
   streaming: boolean | null;
 }
 
+/** The STT service (STT-B Whisper turbo): 1 gateway for live and batch; the key stays in the keychain. */
+export interface SttSettings {
+  baseUrl: string;
+  hasApiKey: boolean;
+  /** "auto" or an ISO 639-1 code */
+  language: string;
+  diarize: boolean;
+  source: 'settings' | 'env';
+}
+
+/** apiKey omitted or null keeps the stored key, "" deletes it. */
+export interface SaveSttSettings {
+  baseUrl: string;
+  apiKey?: string | null;
+  language: string;
+  diarize: boolean;
+}
+
+export interface SttTestResult {
+  ok: boolean;
+  /** "ok", "warming" or an error kind (auth, transient, timeout, bad_request, quota) */
+  kind: string;
+  message: string;
+}
+
 export interface RecordingPreferences {
   device_selection_version: [number, number];
   preferred_mic_device: string | null;
@@ -67,12 +91,17 @@ export interface RecordingPreferences {
  * Singleton service for managing app configuration
  */
 export class ConfigService {
-  /**
-   * Get saved transcript model configuration
-   * @returns Promise with { provider, model, apiKey }
-   */
-  async getTranscriptConfig(): Promise<TranscriptModelProps> {
-    return backendFetch<TranscriptModelProps>('/settings/transcript');
+  async getSttSettings(): Promise<SttSettings> {
+    return backendFetch<SttSettings>('/settings/stt');
+  }
+
+  async saveSttSettings(settings: SaveSttSettings): Promise<void> {
+    await backendFetch('/settings/stt', jsonBody('PUT', settings));
+  }
+
+  /** Empty fields fall back to the saved gateway URL and key. A cold service can take minutes. */
+  async testSttConnection(connection: { baseUrl?: string; apiKey?: string }): Promise<SttTestResult> {
+    return backendFetch<SttTestResult>('/stt/test', jsonBody('POST', connection));
   }
 
   /** Get the saved summary LLM settings (never the API key, only whether one is stored). */

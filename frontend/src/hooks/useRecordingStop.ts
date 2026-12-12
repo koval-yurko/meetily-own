@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
+import { TRANSCRIPTION_UNAVAILABLE_KEY } from '@/hooks/useModalState';
 import { listen } from '@tauri-apps/api/event';
 import { toast } from 'sonner';
 import { useTranscripts } from '@/contexts/TranscriptContext';
@@ -322,13 +323,20 @@ export function useRecordingStop(
           // Mark as completed
           setStatus(RecordingStatus.COMPLETED);
 
+          // The live transcript failed during this recording: offer a re-transcription of the saved file.
+          const offerRetranscription = sessionStorage.getItem(TRANSCRIPTION_UNAVAILABLE_KEY) === '1';
+          sessionStorage.removeItem(TRANSCRIPTION_UNAVAILABLE_KEY);
+          const detailsQuery = offerRetranscription ? '&retranscribe=1' : '';
+
           // Show success toast with navigation option
           toast.success('Recording saved successfully!', {
-            description: `${freshTranscripts.length} transcript segments saved.`,
+            description: offerRetranscription
+              ? 'The live transcript was unavailable. Re-transcribe the recording on the meeting page.'
+              : `${freshTranscripts.length} transcript segments saved.`,
             action: {
               label: 'View Meeting',
               onClick: () => {
-                router.push(`/meeting-details?id=${meetingId}`);
+                router.push(`/meeting-details?id=${meetingId}${detailsQuery}`);
                 Analytics.trackButtonClick('view_meeting_from_toast', 'recording_complete');
               }
             },
@@ -337,7 +345,7 @@ export function useRecordingStop(
 
           // Auto-navigate after a short delay with source parameter
           setTimeout(() => {
-            router.push(`/meeting-details?id=${meetingId}&source=recording`);
+            router.push(`/meeting-details?id=${meetingId}&source=recording${detailsQuery}`);
             clearTranscripts()
             Analytics.trackPageView('meeting_details');
 

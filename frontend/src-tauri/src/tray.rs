@@ -279,20 +279,8 @@ async fn check_can_record<R: Runtime>(app: &AppHandle<R>) -> bool {
         }
     };
 
-    // If onboarding is complete, always allow recording
-    // (user may prefer Whisper or have their own transcription setup)
-    if onboarding_complete {
-        return true;
-    }
-
-    // During onboarding, check if Parakeet transcription model is ready
-    match crate::parakeet_engine::commands::parakeet_has_available_models().await {
-        Ok(has_models) => has_models,
-        Err(e) => {
-            log::warn!("Tray: Failed to check Parakeet models: {}, assuming not ready", e);
-            false
-        }
-    }
+    // Recording needs a finished onboarding (the STT settings are set there).
+    onboarding_complete
 }
 
 pub async fn update_tray_menu_async<R: Runtime>(app: &AppHandle<R>) {

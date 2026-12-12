@@ -1,3 +1,6 @@
+import asyncio
+import inspect
+
 import keyring
 import pytest
 from keyring.backend import KeyringBackend
@@ -30,4 +33,15 @@ def memory_keyring(monkeypatch):
     keyring.set_keyring(ring)
     for name in ("URL", "KEY", "MODEL", "CONTEXT_TOKENS"):
         monkeypatch.delenv(f"CLAUDE_OCP_{name}", raising=False)  # a developer's .env must not change the tests
+    for name in ("STT_STREAM_API_KEY", "STT_BASE_URL", "STT_LANGUAGE", "STT_DIARIZE"):
+        monkeypatch.delenv(name, raising=False)
     return ring
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_pyfunc_call(pyfuncitem):
+    """Runs `async def` tests with asyncio.run (no pytest plugin needed)."""
+    if inspect.iscoroutinefunction(pyfuncitem.obj):
+        args = {name: pyfuncitem.funcargs[name] for name in pyfuncitem._fixtureinfo.argnames}
+        asyncio.run(pyfuncitem.obj(**args))
+        return True

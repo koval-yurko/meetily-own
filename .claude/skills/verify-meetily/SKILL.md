@@ -12,7 +12,7 @@ Feature recipes are in [features/README.md](features/README.md). Read the index,
 ## Machine prerequisites (macOS, checked 2026-12-06 on arm64)
 
 - `cargo`/`rustc` from the Homebrew `rustup` keg. The script puts `/opt/homebrew/opt/rustup/bin` on PATH itself.
-- `cmake` (whisper.cpp build), Xcode command line tools, Node, `npx`. The script runs pnpm as `npx pnpm@11.22.0` (the `packageManager` pin in `frontend/package.json`) through a shim in `/tmp/meetily-verify/bin`. The dependency overrides are in `frontend/pnpm-workspace.yaml`.
+- `cmake` (still needed by the `whisper-rs` build until Phase 5 removes it), Xcode command line tools, Node, `npx`. The script runs pnpm as `npx pnpm@11.22.0` (the `packageManager` pin in `frontend/package.json`) through a shim in `/tmp/meetily-verify/bin`. The dependency overrides are in `frontend/pnpm-workspace.yaml`.
 - The backend sidecar must be staged once: `scripts/stage-backend-dev.sh` (a placeholder that runs `python-backend/` with `uv run` and loads the repository `.env`). `launch` refuses to start without it.
 - Accessibility permission for the process that runs the agent (System Settings → Privacy & Security → Accessibility). Test: `osascript -e 'tell application "System Events" to count processes'` must not say "not allowed assistive access".
 - Screen Recording permission for `screencapture` (used by `shot`).
@@ -26,7 +26,7 @@ $C launch              # default timeout 1800 s; a cold Rust build takes 10-20 m
 ```
 
 `launch` does the following:
-1. It refuses to start if a `meetily-own` process or port 3118 is already in use.
+1. If the installed release (`/Applications/Meetily-Own.app`) is running, it quits it first (like Cmd+Q, so it stops its sidecar): the installed app and the dev build share the data dir. `reset-data` does the same. It refuses to start if another `meetily-own` process (for example a dev build of another worktree) or port 3118 is in use.
 2. It starts `pnpm dev`, then requests `/`, `/settings`, `/meeting-details` and `/notes` until Next.js has compiled them.
 3. It runs `pnpm tauri dev` with `beforeDevCommand` disabled and the GPU feature from `scripts/auto-detect-gpu.js` (`coreml` on Apple Silicon).
 
@@ -110,8 +110,8 @@ Evidence stays in `/tmp/meetily-verify/evidence`. Earlier data dirs stay in `/tm
 ## Isolation (read before running)
 
 - **Only 1 instance can run.** The app uses `tauri-plugin-single-instance`, and the data dir is fixed by the bundle identifier `work.kovalchuk.yurii.meetily-own-preview`.
-- **The data dir is not isolated.** The app has no env var or flag that changes the data dir. The dev build and the installed release (`/Applications/Meetily-Own.app`) on this Mac use the same data dir. Still, `launch` refuses to run beside another `meetily-own` process. `reset-data` only moves data aside.
-- **Never go past onboarding step 3 ("Connect your summary LLM").** Since Phase 3, "Let's Go" only opens that step, and no summary model exists any more. Leaving step 3 (Save or "Skip, set up later in Settings") opens step 4, which starts the Parakeet download (about 670 MB) until Phase 4. The user decided that no models are installed: the refactor replaces local models with external STT and LLM services (`docs/architecture/system-design.md` section 9). If a run started a download by mistake, `stop`, then delete `~/Library/Application Support/work.kovalchuk.yurii.meetily-own-preview/models/*` and report it.
+- **The data dir is not isolated.** The app has no env var or flag that changes the data dir. The dev build and the installed release (`/Applications/Meetily-Own.app`) on this Mac use the same data dir. Before testing, check for a running installed app and quit it: `launch` and `reset-data` do this for you (owner decision 2026-12-12). They still refuse to run beside any other `meetily-own` process. `reset-data` only moves data aside.
+- **Download no models.** Since Phase 4, onboarding step 4 is the STT settings form ("Connect your transcription service"); no step downloads anything, so a run may finish onboarding. Check after it that `models/` in the data dir is empty. The live transcript, imports and re-transcriptions need an STT gateway: the real one through the repository `.env` (`STT_BASE_URL`, `STT_STREAM_API_KEY`; agents cannot read it), or the fake one: `python-backend/tests/fakes/fake_stt_server.py` (`make_app()` with uvicorn on a fixed port, base URL `http://127.0.0.1:<port>/modal`, key `good-stt-key`). With a `.env` that sets `STT_BASE_URL`, the dev app ignores the gateway URL saved in Settings.
 
 ## Helpers
 

@@ -2,36 +2,18 @@
 
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
 import type { PermissionStatus, OnboardingPermissions } from '@/types/onboarding';
-import type { ParakeetDownloadProgressEvent } from '@/lib/parakeet';
-
-const PARAKEET_MODEL = 'parakeet-tdt-0.6b-v3-int8';
 
 interface OnboardingStatus {
   version: string;
   completed: boolean;
   current_step: number;
-  model_status: {
-    parakeet: string;
-  };
   last_updated: string;
-}
-
-interface ParakeetProgressInfo {
-  percent: number;
-  downloadedMb: number;
-  totalMb: number;
-  speedMbps: number;
 }
 
 interface OnboardingContextType {
   currentStep: number;
-  parakeetDownloaded: boolean;
-  parakeetProgress: number;
-  parakeetProgressInfo: ParakeetProgressInfo;
   databaseExists: boolean;
-  isBackgroundDownloading: boolean;
   // Permissions
   permissions: OnboardingPermissions;
   permissionsSkipped: boolean;
@@ -40,13 +22,10 @@ interface OnboardingContextType {
   goNext: () => void;
   goPrevious: () => void;
   // Setters
-  setParakeetDownloaded: (value: boolean) => void;
   setDatabaseExists: (value: boolean) => void;
   setPermissionStatus: (permission: keyof OnboardingPermissions, status: PermissionStatus) => void;
   setPermissionsSkipped: (skipped: boolean) => void;
   completeOnboarding: () => Promise<void>;
-  startBackgroundDownloads: () => Promise<void>;
-  retryParakeetDownload: () => Promise<void>;
 }
 
 const OnboardingContext = createContext<OnboardingContextType | undefined>(undefined);
@@ -54,16 +33,7 @@ const OnboardingContext = createContext<OnboardingContextType | undefined>(undef
 export function OnboardingProvider({ children }: { children: React.ReactNode }) {
   const [currentStep, setCurrentStep] = useState(1);
   const [completed, setCompleted] = useState(false);
-  const [parakeetDownloaded, setParakeetDownloaded] = useState(false);
-  const [parakeetProgress, setParakeetProgress] = useState(0);
-  const [parakeetProgressInfo, setParakeetProgressInfo] = useState<ParakeetProgressInfo>({
-    percent: 0,
-    downloadedMb: 0,
-    totalMb: 0,
-    speedMbps: 0,
-  });
   const [databaseExists, setDatabaseExists] = useState(false);
-  const [isBackgroundDownloading, setIsBackgroundDownloading] = useState(false);
 
   // Permissions state
   const [permissions, setPermissions] = useState<OnboardingPermissions>({
@@ -159,69 +129,7 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
     return () => {
       if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
     };
-  }, [currentStep, parakeetDownloaded, completed]);
-
-  // Listen to Parakeet download progress
-  useEffect(() => {
-    const unlisten = listen<ParakeetDownloadProgressEvent>(
-      'parakeet-model-download-progress',
-      (event) => {
-        const { modelName, progress, downloaded_mb, total_mb, speed_mbps, status } = event.payload;
-        if (modelName !== PARAKEET_MODEL) return;
-
-        if (status === 'cancelled') {
-          setIsBackgroundDownloading(false);
-          setParakeetDownloaded(false);
-          setParakeetProgress(0);
-          setParakeetProgressInfo({
-            percent: 0,
-            downloadedMb: 0,
-            totalMb: 0,
-            speedMbps: 0,
-          });
-          return;
-        }
-
-        setParakeetProgress(progress);
-        setParakeetProgressInfo({
-          percent: progress,
-          downloadedMb: downloaded_mb ?? 0,
-          totalMb: total_mb ?? 0,
-          speedMbps: speed_mbps ?? 0,
-        });
-        if (status === 'completed') {
-          setParakeetDownloaded(true);
-        }
-      }
-    );
-
-    const unlistenComplete = listen<{ modelName: string }>(
-      'parakeet-model-download-complete',
-      (event) => {
-        const { modelName } = event.payload;
-        if (modelName === PARAKEET_MODEL) {
-          setParakeetDownloaded(true);
-          setParakeetProgress(100);
-        }
-      }
-    );
-
-    const unlistenError = listen<{ modelName: string; error: string }>(
-      'parakeet-model-download-error',
-      (event) => {
-        const { modelName } = event.payload;
-        if (modelName === PARAKEET_MODEL) {
-          console.error('Parakeet download error:', event.payload.error);
-        }
-      }
-    );
-
-    return () => {
-      unlisten.then(fn => fn());
-      unlistenComplete.then(fn => fn());
-      unlistenError.then(fn => fn());
-    };
-  }, []);
+  }, [currentStep, completed]);
 
   const checkDatabaseStatus = async () => {
     try {
@@ -239,67 +147,18 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
       const status = await invoke<OnboardingStatus | null>('get_onboarding_status');
       if (status) {
         console.log('[OnboardingContext] Loaded saved status:', status);
-
-        if (status.completed) {
-          setCurrentStep(status.current_step);
-          setCompleted(true);
-          setParakeetDownloaded(status.model_status.parakeet === 'downloaded');
-          console.log('[OnboardingContext] Restored completed onboarding status without model verification');
-          return;
-        }
-
-        // Don't trust saved status - verify actual model status on disk
-        const verifiedStatus = await verifyModelStatus(status);
-
-        setCurrentStep(verifiedStatus.currentStep);
-        setCompleted(verifiedStatus.completed);
-        setParakeetDownloaded(verifiedStatus.parakeetDownloaded);
-
-        console.log('[OnboardingContext] Verified status:', verifiedStatus);
-
-        // Check if any downloads are active to restore isBackgroundDownloading state
-        await checkActiveDownloads();
+        // 5 steps: Welcome, Setup Overview, Summary LLM, Transcription service, Permissions (macOS)
+        setCurrentStep(Math.min(Math.max(status.current_step, 1), 5));
+        setCompleted(status.completed);
       }
     } catch (error) {
       console.error('[OnboardingContext] Failed to load onboarding status:', error);
     }
   };
 
-  // Verify that models actually exist on disk, not just trust saved JSON
-  const verifyModelStatus = async (savedStatus: OnboardingStatus) => {
-    let parakeetDownloaded = false;
-
-    // Verify Parakeet model exists on disk
-    try {
-      await invoke('parakeet_init');
-      parakeetDownloaded = await invoke<boolean>('parakeet_has_available_models');
-      console.log('[OnboardingContext] Parakeet verified on disk:', parakeetDownloaded);
-    } catch (error) {
-      console.warn('[OnboardingContext] Failed to verify Parakeet:', error);
-      parakeetDownloaded = false;
-    }
-
-    // Determine the correct step based on verified status
-    // Step 1: Welcome, Step 2: Setup Overview, Step 3: Summary LLM, Step 4: Download Progress, Step 5: Permissions (macOS)
-    let currentStep = savedStatus.current_step;
-    let completed = savedStatus.completed;
-
-    if (currentStep > 5) {
-      currentStep = 4; // Go to download progress step
-    }
-
-    // Trust the completed status - don't revert based on model downloads
-    // Downloads continue in background; user stays in main app regardless
-    return {
-      currentStep,
-      completed,
-      parakeetDownloaded,
-    };
-  };
-
   const saveOnboardingStatus = async () => {
     // Safety check: if we are in the process of completing, DO NOT save
-    // This prevents a race condition where a download completion event triggers a save
+    // This prevents a race condition where a late state change triggers a save
     // that overwrites the "completed" status set by completeOnboarding
     if (isCompletingRef.current) {
       console.log('[OnboardingContext] Skipping saveOnboardingStatus because completion is in progress');
@@ -312,9 +171,6 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
           version: '1.0',
           completed: completed,
           current_step: currentStep,
-          model_status: {
-            parakeet: parakeetDownloaded ? 'downloaded' : 'not_downloaded',
-          },
           last_updated: new Date().toISOString(),
         },
       });
@@ -344,41 +200,6 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
       console.error('[OnboardingContext] Failed to complete onboarding:', error);
       isCompletingRef.current = false; // Reset flag on error
       throw error; // Re-throw so PermissionsStep can handle it
-    }
-  };
-
-  // Start the transcription model download in the background.
-  const startBackgroundDownloads = async () => {
-    if (parakeetDownloaded) return;
-    setIsBackgroundDownloading(true);
-    console.log('[OnboardingContext] Starting Parakeet download');
-    invoke('parakeet_download_model', { modelName: PARAKEET_MODEL })
-      .catch(err => console.error('[OnboardingContext] Parakeet download failed:', err));
-  };
-
-  // Check if any models are currently downloading (for re-entry)
-  const checkActiveDownloads = async () => {
-    try {
-      const models = await invoke<any[]>('parakeet_get_available_models');
-      const isDownloading = models.some(m => m.status && (typeof m.status === 'object' ? 'Downloading' in m.status : m.status === 'Downloading'));
-      
-      if (isDownloading) {
-        console.log('[OnboardingContext] Detected active background downloads on mount');
-        setIsBackgroundDownloading(true);
-      }
-
-    } catch (error) {
-      console.warn('[OnboardingContext] Failed to check active downloads:', error);
-    }
-  };
-
-  const retryParakeetDownload = async () => {
-    console.log('[OnboardingContext] Retrying Parakeet download');
-    try {
-      await invoke('parakeet_retry_download', { modelName: PARAKEET_MODEL });
-    } catch (error) {
-      console.error('[OnboardingContext] Retry failed:', error);
-      throw error;
     }
   };
 
@@ -413,23 +234,16 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
     <OnboardingContext.Provider
       value={{
         currentStep,
-        parakeetDownloaded,
-        parakeetProgress,
-        parakeetProgressInfo,
         databaseExists,
-        isBackgroundDownloading,
         permissions,
         permissionsSkipped,
         goToStep,
         goNext,
         goPrevious,
-        setParakeetDownloaded,
         setDatabaseExists,
         setPermissionStatus,
         setPermissionsSkipped,
         completeOnboarding,
-        startBackgroundDownloads,
-        retryParakeetDownload,
       }}
     >
       {children}

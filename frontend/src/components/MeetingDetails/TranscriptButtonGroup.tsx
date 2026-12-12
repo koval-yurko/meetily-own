@@ -7,6 +7,7 @@ import { Copy, FolderOpen, RefreshCw } from 'lucide-react';
 import Analytics from '@/lib/analytics';
 import { RetranscribeDialog } from './RetranscribeDialog';
 import { useConfig } from '@/contexts/ConfigContext';
+import { useSearchParams } from 'next/navigation';
 
 
 interface TranscriptButtonGroupProps {
@@ -28,7 +29,10 @@ export function TranscriptButtonGroup({
   onRefetchTranscripts,
 }: TranscriptButtonGroupProps) {
   const { betaFeatures } = useConfig();
-  const [showRetranscribeDialog, setShowRetranscribeDialog] = useState(false);
+  // `retranscribe=1`: the live transcript of this recording failed; the stop flow offers the batch API.
+  const offered = useSearchParams()?.get('retranscribe') === '1';
+  const [showRetranscribeDialog, setShowRetranscribeDialog] = useState(offered);
+  const canRetranscribe = (betaFeatures.importAndRetranscribe || offered) && meetingId && meetingFolderPath;
 
   const handleRetranscribeComplete = useCallback(async () => {
     // Refetch transcripts to show the updated data
@@ -69,7 +73,7 @@ export function TranscriptButtonGroup({
           <span className="hidden @[22rem]:inline">Recording</span>
         </Button>
 
-        {betaFeatures.importAndRetranscribe && meetingId && meetingFolderPath && (
+        {canRetranscribe && (
           <Button
             size="sm"
             variant="outline"
@@ -86,12 +90,12 @@ export function TranscriptButtonGroup({
         )}
       </ButtonGroup>
 
-      {betaFeatures.importAndRetranscribe && meetingId && meetingFolderPath && (
+      {canRetranscribe && (
         <RetranscribeDialog
           open={showRetranscribeDialog}
           onOpenChange={setShowRetranscribeDialog}
-          meetingId={meetingId}
-          meetingFolderPath={meetingFolderPath}
+          meetingId={meetingId!}
+          meetingFolderPath={meetingFolderPath!}
           onComplete={handleRetranscribeComplete}
         />
       )}

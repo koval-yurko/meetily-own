@@ -1,0 +1,7 @@
+{
+  "worktree": {
+    "setup": [
+      "for f in \"$PASEO_SOURCE_CHECKOUT_PATH\"/.env \"$PASEO_SOURCE_CHECKOUT_PATH\"/.env.*; do case \"$f\" in *.example) ;; *) [ -f \"$f\" ] && cp -n \"$f\" . ;; esac; done; true"
+    ]
+  }
+}

@@ -38,8 +38,20 @@ app_pid() { pgrep -x "$PROC" | head -1; }
 
 osa() { osascript -e "$1" 2>&1; }
 
+# The installed release shares the data dir with the dev build: quit it (like Cmd+Q, so it stops its
+# sidecar) before a test. A dev build from another checkout is not quit: launch refuses instead.
+quit_installed() {
+  local p i; p=$(app_pid); [ -n "$p" ] || return 0
+  ps -o comm= -p "$p" | grep -q '^/Applications/Meetily-Own.app/' || return 0
+  echo "quitting the installed Meetily-Own (pid $p) before the test"
+  osa "tell application id \"$BUNDLE_ID\" to quit" >/dev/null
+  for i in $(seq 1 20); do [ -z "$(app_pid)" ] && return 0; sleep 0.5; done
+  die "the installed Meetily-Own (pid $p) did not quit; quit it by hand"
+}
+
 cmd_launch() {
   is_ours_running && die "an instance started by this skill is already running (pid $(our_pid)); run stop first"
+  quit_installed
   [ -n "$(app_pid)" ] && die "a '$PROC' process is running that this skill did not start; refusing to drive or kill it (single-instance app, shared data dir)"
   lsof -nP -iTCP:$DEV_PORT -sTCP:LISTEN >/dev/null 2>&1 && die "port $DEV_PORT is busy; another dev server is running"
   [ -f "$FRONTEND/src-tauri/binaries/meetily-own-backend-$(/opt/homebrew/opt/rustup/bin/rustc -vV | sed -n 's/^host: //p')" ] \
@@ -149,6 +161,7 @@ cmd_stop() {
 # reset-data: move the app data dir aside (never delete) so the next launch is a first run
 cmd_reset_data() {
   is_ours_running && die "stop the app first"
+  quit_installed
   [ -n "$(app_pid)" ] && die "a '$PROC' process is running"
   [ -d "$DATA_DIR" ] || { echo "no data dir; already a first run"; return 0; }
   local dst="$RUN_ROOT/data-backup-$(date +%Y%m%d-%H%M%S)"

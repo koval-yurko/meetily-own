@@ -43,7 +43,7 @@ def test_checksums_match_sqlx():
     version, description, sql = load_migrations()[0]
     assert (version, description) == (20250916100000, "initial schema")
     assert hashlib.sha384(sql).hexdigest().upper() == SQLX_INITIAL_CHECKSUM
-    assert len(load_migrations()) == 10
+    assert len(load_migrations()) == 11  # 10 from sqlx, then Phase 4 sttConfig
 
 
 def test_old_database_opens_and_is_migrated(tmp_path):
@@ -131,16 +131,12 @@ def test_search_context_is_cut_around_the_match(client):
 
 def test_settings_round_trip(client):
     assert client.get("/settings/model").json() is None
-    assert client.get("/settings/transcript").json() == {"provider": "parakeet", "model": "parakeet-tdt-0.6b-v3-int8", "apiKey": None}
 
     model = {"provider": "custom-openai", "model": "m", "whisperModel": "large-v3", "ollamaEndpoint": None}
     assert client.put("/settings/model", json=model).status_code == 200
     assert client.get("/settings/model").json() == model
     assert client.get("/settings/api-key/openai").status_code == 404  # removed: keys never leave the keychain
-
-    assert client.put("/settings/transcript", json={"provider": "deepgram", "model": "nova", "apiKey": "dg"}).status_code == 200
-    assert client.get("/settings/transcript").json() == {"provider": "deepgram", "model": "nova", "apiKey": "dg"}
-    assert client.get("/settings/transcript/api-key/deepgram").json() == "dg"
+    assert client.get("/settings/transcript").status_code == 404  # removed in Phase 4: /settings/stt
 
 
 def test_migrate_route_creates_the_schema_in_a_new_file(tmp_path):
