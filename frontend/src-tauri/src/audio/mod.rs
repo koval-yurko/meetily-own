@@ -1,6 +1,5 @@
 // src/audio/mod.rs
 pub mod audio_processing;
-pub mod decoder;
 pub mod encode;
 pub mod ffmpeg;
 pub mod vad;
@@ -106,8 +105,6 @@ pub use ffmpeg_mixer::{FFmpegAudioMixer, BufferStats, RNNOISE_APPLY_ENABLED};
 
 pub use vad::{extract_speech_16k};
 
-// Export decoder for retranscription
-pub use decoder::{decode_audio_file, DecodedAudio};
 
 // Export audio constants
 pub use constants::AUDIO_EXTENSIONS;

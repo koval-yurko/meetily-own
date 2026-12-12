@@ -39,4 +39,4 @@ Each feature file has an H1 title, 1 paragraph, then exactly these H2 sections: 
 | Settings | [settings.md](./settings.md) | Blocked: needs onboarding completed |
 | Install a release and update it | [release-update.md](./release-update.md) | `release-install`, `release-sidecar`, `release-permissions`, `release-sidecar-stop` proven 2026-12-11 with v0.6.13 |
 
-"Import Audio" (sidebar upload icon, beta flag `importAndRetranscribe`, default on) was proven 2026-12-12: "Select Audio File" opens the native macOS panel; drive it with Cmd+Shift+G, type the path, Return twice (see recording.md). The Rust validation refuses an M4A made by `say`; convert it to MP3 with ffmpeg first. The tray menu and the Notes page (`/notes`) are not mapped either.
+"Import Audio" (sidebar upload icon, beta flag `importAndRetranscribe`, default on) was proven 2026-12-12: "Select Audio File" opens the native macOS panel; drive it with Cmd+Shift+G, type the path, Return twice (see recording.md). The validation uses ffmpeg, so an M4A made by `say --file-format=m4af` imports as it is. The tray menu and the Notes page (`/notes`) are not mapped either.

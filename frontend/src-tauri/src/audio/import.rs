@@ -2,9 +2,8 @@
 // The import job itself (ffmpeg, batch STT, meeting and transcript writes) runs in the Python
 // sidecar: POST /imports (python-backend/src/meetily_backend/transcription_jobs.py).
 
-use crate::audio::decoder::decode_audio_file;
 use anyhow::{anyhow, Result};
-use log::{debug, error, info, warn};
+use log::{error, info};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use tauri::{AppHandle, Runtime};
@@ -69,25 +68,7 @@ pub fn validate_audio_file(path: &Path) -> Result<AudioFileInfo> {
         .unwrap_or("Imported Audio")
         .to_string();
 
-    // Try fast metadata-only validation first
-    let duration_seconds = match extract_duration_from_metadata(path) {
-        Ok(duration) => {
-            debug!(
-                "Got duration from metadata: {:.2}s (fast path)",
-                duration
-            );
-            duration
-        }
-        Err(e) => {
-            // Fallback to full decode if metadata unavailable
-            warn!(
-                "Metadata extraction failed: {}, falling back to full decode",
-                e
-            );
-            let decoded = decode_audio_file(path)?;
-            decoded.duration_seconds
-        }
-    };
+    let duration_seconds = probe_audio_duration(path)?;
 
     Ok(AudioFileInfo {
         path: path.to_string_lossy().to_string(),
@@ -98,65 +79,35 @@ pub fn validate_audio_file(path: &Path) -> Result<AudioFileInfo> {
     })
 }
 
-/// Extract duration from audio file metadata without full decode
-/// Returns error if metadata is unavailable, triggering fallback to full decode
-fn extract_duration_from_metadata(path: &Path) -> Result<f64> {
-    use symphonia::core::formats::FormatOptions;
-    use symphonia::core::io::MediaSourceStream;
-    use symphonia::core::meta::MetadataOptions;
-    use symphonia::core::probe::Hint;
+/// Reads the duration with the bundled ffmpeg, the same program that converts the file for the
+/// import job (python-backend transcription_jobs.py). So every file the import can convert passes.
+fn probe_audio_duration(path: &Path) -> Result<f64> {
+    let ffmpeg = super::ffmpeg::find_ffmpeg_path()
+        .ok_or_else(|| anyhow!("FFmpeg was not found. Reinstall the app."))?;
+    // `ffmpeg -i <file>` without an output prints the streams and the duration, then exits with 1.
+    let output = std::process::Command::new(ffmpeg)
+        .args(["-hide_banner", "-nostdin", "-i"])
+        .arg(path)
+        .output()
+        .map_err(|e| anyhow!("Could not run FFmpeg: {}", e))?;
+    parse_probe(&String::from_utf8_lossy(&output.stderr))
+}
 
-    // Open the file
-    let file = std::fs::File::open(path)
-        .map_err(|e| anyhow!("Failed to open audio file: {}", e))?;
-
-    let mss = MediaSourceStream::new(Box::new(file), Default::default());
-
-    // Set up format hint based on file extension
-    let mut hint = Hint::new();
-    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-        hint.with_extension(ext);
+/// The duration from ffmpeg's stream listing; an error when the file has no audio stream.
+fn parse_probe(text: &str) -> Result<f64> {
+    if text.contains("Invalid data found when processing input") || !text.contains("Audio:") {
+        return Err(anyhow!("This file has no audio that can be imported."));
     }
-
-    // Probe the file format (lightweight operation)
-    let probed = symphonia::default::get_probe()
-        .format(
-            &hint,
-            mss,
-            &FormatOptions::default(),
-            &MetadataOptions::default(),
-        )
-        .map_err(|e| anyhow!("Failed to probe audio format: {}", e))?;
-
-    let format = probed.format;
-
-    // Find the first audio track
-    use symphonia::core::codecs::CODEC_TYPE_NULL;
-    let track = format
-        .tracks()
-        .iter()
-        .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
-        .ok_or_else(|| anyhow!("No audio track found in file"))?;
-
-    // Extract duration from metadata
-    let sample_rate = track
-        .codec_params
-        .sample_rate
-        .ok_or_else(|| anyhow!("Unknown sample rate"))?;
-
-    let n_frames = track
-        .codec_params
-        .n_frames
-        .ok_or_else(|| anyhow!("Frame count not available in metadata"))?;
-
-    let duration_seconds = n_frames as f64 / sample_rate as f64;
-
-    debug!(
-        "Extracted metadata: {}Hz, {} frames, {:.2}s",
-        sample_rate, n_frames, duration_seconds
-    );
-
-    Ok(duration_seconds)
+    let value = text
+        .split("Duration: ")
+        .nth(1)
+        .and_then(|rest| rest.split(',').next())
+        .ok_or_else(|| anyhow!("The audio length could not be read."))?;
+    let parts: Vec<f64> = value.trim().split(':').filter_map(|p| p.parse().ok()).collect();
+    match parts.as_slice() {
+        [h, m, s] => Ok(h * 3600.0 + m * 60.0 + s),
+        _ => Err(anyhow!("The audio length could not be read.")),
+    }
 }
 
 // ============================================================================
@@ -185,9 +136,12 @@ pub async fn select_and_validate_audio_command<R: Runtime>(
     match file_path {
         Some(path) => {
             let path_str = path.to_string();
-            info!("User selected: {}", path_str);
+            info!("User selected a file to import");
 
-            match validate_audio_file(Path::new(&path_str)) {
+            let checked = tokio::task::spawn_blocking(move || validate_audio_file(Path::new(&path_str)))
+                .await
+                .map_err(|e| e.to_string())?;
+            match checked {
                 Ok(info) => Ok(Some(info)),
                 Err(e) => {
                     error!("Validation failed: {}", e);
@@ -205,8 +159,11 @@ pub async fn select_and_validate_audio_command<R: Runtime>(
 /// Validate an audio file from a given path (for drag-drop)
 #[tauri::command]
 pub async fn validate_audio_file_command(path: String) -> Result<AudioFileInfo, String> {
-    info!("Validating audio file: {}", path);
-    validate_audio_file(Path::new(&path)).map_err(|e| e.to_string())
+    info!("Validating audio file");
+    tokio::task::spawn_blocking(move || validate_audio_file(Path::new(&path)))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -222,42 +179,49 @@ mod tests {
     }
 
     #[test]
-    fn test_extract_duration_from_metadata_wav() {
-        // Test with sample WAV file if available
-        let test_path = Path::new("../../backend/whisper.cpp/samples/jfk.wav");
-        if test_path.exists() {
-            let result = extract_duration_from_metadata(test_path);
-            // Should succeed and return a reasonable duration
-            assert!(result.is_ok());
-            let duration = result.unwrap();
-            assert!(duration > 0.0 && duration < 60.0, "Duration {} seems unreasonable", duration);
+    fn parse_probe_reads_the_duration_and_needs_an_audio_stream() {
+        let m4a = "Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'x.m4a':\n  Duration: 00:01:02.50, start: 0.000000, bitrate: 66 kb/s\n  Stream #0:0[0x1](und): Audio: aac (LC) (mp4a / 0x6134706D), 22050 Hz, mono, fltp, 64 kb/s";
+        assert_eq!(parse_probe(m4a).unwrap(), 62.5);
+        let video_only = "Input #0, mov,mp4: from 'v.mp4':\n  Duration: 00:00:05.00, start: 0.0\n  Stream #0:0: Video: h264";
+        assert!(parse_probe(video_only).unwrap_err().to_string().contains("no audio"));
+        let garbage = "x.m4a: Invalid data found when processing input";
+        assert!(parse_probe(garbage).unwrap_err().to_string().contains("no audio"));
+    }
+
+    /// The bundled or PATH ffmpeg (the tests need it, as incremental_saver's do).
+    fn ffmpeg() -> std::path::PathBuf {
+        crate::audio::ffmpeg::find_ffmpeg_path().expect("ffmpeg on the PATH")
+    }
+
+    #[test]
+    fn an_aac_m4a_that_symphonia_refused_is_accepted() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("meeting.m4a");
+        let ok = std::process::Command::new(ffmpeg())
+            .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=3", "-c:a", "aac"])
+            .arg(&file)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
+        let info = validate_audio_file(&file).unwrap();
+        assert!((info.duration_seconds - 3.0).abs() < 0.2, "{}", info.duration_seconds);
+        assert_eq!(info.format, "M4A");
+
+        // `say --file-format=m4af` writes the M4A of the bug report (macOS only).
+        let said = dir.path().join("say.m4a");
+        if std::process::Command::new("say").args(["--file-format=m4af", "-o"]).arg(&said).arg("test").status().map(|s| s.success()).unwrap_or(false) {
+            assert!(validate_audio_file(&said).unwrap().duration_seconds > 0.0);
         }
     }
 
     #[test]
-    fn test_extract_duration_from_metadata_mp3() {
-        // Test with sample MP3 file if available
-        let test_path = Path::new("../../backend/whisper.cpp/samples/jfk.mp3");
-        if test_path.exists() {
-            let result = extract_duration_from_metadata(test_path);
-            // MP3 files may not have n_frames metadata, so fallback is expected
-            // We just verify it doesn't panic
-            let _ = result;
-        }
-    }
-
-    #[test]
-    fn test_validate_audio_file_with_metadata() {
-        // Test validation with actual audio file
-        let test_path = Path::new("../../backend/whisper.cpp/samples/jfk.wav");
-        if test_path.exists() {
-            let result = validate_audio_file(test_path);
-            assert!(result.is_ok());
-            let info = result.unwrap();
-            assert_eq!(info.format, "WAV");
-            assert!(info.duration_seconds > 0.0);
-            assert!(info.size_bytes > 0);
-        }
+    fn a_non_audio_file_with_an_audio_name_gets_a_clear_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("notes.m4a");
+        std::fs::write(&file, b"these are meeting notes, not audio").unwrap();
+        let error = validate_audio_file(&file).unwrap_err().to_string();
+        assert_eq!(error, "This file has no audio that can be imported.");
     }
 
     #[test]
