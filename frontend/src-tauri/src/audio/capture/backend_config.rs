@@ -57,10 +57,8 @@ impl AudioCaptureBackend {
 
     /// Get all available backends for current platform
     pub fn available_backends() -> Vec<Self> {
-        {
-            vec![AudioCaptureBackend::ScreenCaptureKit, AudioCaptureBackend::CoreAudio]
-        }
-
+        vec![AudioCaptureBackend::ScreenCaptureKit, AudioCaptureBackend::CoreAudio]
+    
     }
 
     /// Get default backend for current platform

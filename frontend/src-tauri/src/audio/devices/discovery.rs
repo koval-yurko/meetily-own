@@ -10,14 +10,7 @@ pub async fn list_audio_devices() -> Result<Vec<AudioDevice>> {
     info!("🎙️ list_audio_devices: start");
     let host = cpal::default_host();
 
-    // Platform-specific device enumeration
-    #[allow(unused_mut)]
-    let mut devices = {
-
-        {
-            platform::configure_macos_audio(&host)?
-        }
-    };
+    let mut devices = platform::configure_macos_audio(&host)?;
     info!("🎙️ list_audio_devices: platform enumeration done, {} device(s) so far", devices.len());
 
     // Add any additional devices from the default host.

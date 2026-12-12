@@ -14,10 +14,7 @@ pub struct AudioOutputInfo {
 
 /// Get information about the current audio output device
 pub async fn get_active_audio_output() -> Result<AudioOutputInfo> {
-    {
-        get_macos_output().await
-    }
-
+    get_macos_output().await
 }
 
 async fn get_macos_output() -> Result<AudioOutputInfo> {

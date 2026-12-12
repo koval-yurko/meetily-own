@@ -13,33 +13,6 @@ lazy_static! {
     );
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum AudioTranscriptionEngine {
-    Deepgram,
-    WhisperTiny,
-    WhisperDistilLargeV3,
-    WhisperLargeV3Turbo,
-    WhisperLargeV3,
-}
-
-impl fmt::Display for AudioTranscriptionEngine {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            AudioTranscriptionEngine::Deepgram => write!(f, "Deepgram"),
-            AudioTranscriptionEngine::WhisperTiny => write!(f, "WhisperTiny"),
-            AudioTranscriptionEngine::WhisperDistilLargeV3 => write!(f, "WhisperLarge"),
-            AudioTranscriptionEngine::WhisperLargeV3Turbo => write!(f, "WhisperLargeV3Turbo"),
-            AudioTranscriptionEngine::WhisperLargeV3 => write!(f, "WhisperLargeV3"),
-        }
-    }
-}
-
-impl Default for AudioTranscriptionEngine {
-    fn default() -> Self {
-        AudioTranscriptionEngine::WhisperLargeV3Turbo
-    }
-}
-
 #[derive(Clone, Debug)]
 pub struct DeviceControl {
     pub is_running: bool,
@@ -156,47 +129,40 @@ pub fn device_from_id(id: &str, device_type: DeviceType) -> Result<AudioDevice> 
 pub async fn get_device_and_config(
     audio_device: &AudioDevice,
 ) -> Result<(cpal::Device, cpal::SupportedStreamConfig)> {
+    use cpal::traits::{DeviceTrait, HostTrait};
 
-    {
-        use cpal::traits::{DeviceTrait, HostTrait};
+    let host = cpal::default_host();
 
-        let host = cpal::default_host();
+    match audio_device.device_type {
+        DeviceType::Input => {
 
-        match audio_device.device_type {
-            DeviceType::Input => {
-
-                for device in host.input_devices()? {
-                    if let Ok(name) = device.name() {
-                        if name == audio_device.name {
-                            let default_config = device
-                                .default_input_config()
-                                .map_err(|e| anyhow!("Failed to get default input config: {}", e))?;
-                            return Ok((device, default_config));
-                        }
+            for device in host.input_devices()? {
+                if let Ok(name) = device.name() {
+                    if name == audio_device.name {
+                        let default_config = device
+                            .default_input_config()
+                            .map_err(|e| anyhow!("Failed to get default input config: {}", e))?;
+                        return Ok((device, default_config));
                     }
                 }
-            }
-            DeviceType::Output => {
-                {
-                    // Use default host for all macOS output devices
-                    // Core Audio backend uses direct cidre API for system capture, not cpal
-                    for device in host.output_devices()? {
-                        if let Ok(name) = device.name() {
-                            if name == audio_device.name {
-                                let default_config = device
-                                    .default_output_config()
-                                    .map_err(|e| anyhow!("Failed to get output config: {}", e))?;
-                                return Ok((device, default_config));
-                            }
-                        }
-                    }
-                }
-
             }
         }
-
-        Err(anyhow!("Device not found: {}", audio_device.name))
+        DeviceType::Output => {
+            // Core Audio system capture uses the cidre API directly, not cpal
+            for device in host.output_devices()? {
+                if let Ok(name) = device.name() {
+                    if name == audio_device.name {
+                        let default_config = device
+                            .default_output_config()
+                            .map_err(|e| anyhow!("Failed to get output config: {}", e))?;
+                        return Ok((device, default_config));
+                    }
+                }
+            }
+        }
     }
+
+    Err(anyhow!("Device not found: {}", audio_device.name))
 }
 
 #[cfg(test)]
