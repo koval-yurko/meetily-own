@@ -9,6 +9,10 @@ Everything goes through one script: `.claude/skills/verify-meetily/scripts/contr
 
 Feature recipes are in [features/README.md](features/README.md). Read the index, then the feature file you need.
 
+## Dev build first (owner rule 2026-12-12)
+
+Test every change in the dev build (`launch`) before it is merged or released. Do not ask the owner whether to test, and do not propose "release, install, then test" in its place. The dev app starts its own sidecar from the worktree, and the worktree `.env` connects it to the real STT and LLM services. Propose a test of the installed release only when the dev build cannot show the change (for example signing, the DMG, the updater, or the bundled sidecar binary), and say why.
+
 ## Machine prerequisites (macOS, checked 2026-12-06 on arm64)
 
 - `cargo`/`rustc` from the Homebrew `rustup` keg. The script puts `/opt/homebrew/opt/rustup/bin` on PATH itself.
@@ -43,7 +47,7 @@ From an empty data dir, the app runs its database migrations at start and shows 
 
 ## Installed release (no build)
 
-Use this mode to test what users get: the signed release, its backend sidecar, and the update between 2 releases. Recipe: [features/release-update.md](features/release-update.md).
+Use this mode only for what the dev build cannot show: the signed release, its bundled backend sidecar, and the update between 2 releases (see "Dev build first"). Recipe: [features/release-update.md](features/release-update.md).
 
 ```bash
 $C install-release [tag]   # default: the latest release. Moves an existing /Applications/Meetily-Own.app to /tmp/meetily-verify/app-backup-*

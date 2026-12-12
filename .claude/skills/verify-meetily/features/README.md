@@ -4,7 +4,7 @@ This map is the source for verifying Meetily's user-facing behavior. Read this i
 
 ## Baseline preconditions
 
-- Launch the dev build with `control-meetily launch` from the repo root. Require `ready:` and an all-`ok` `control-meetily doctor`. To test a published release instead, use `install-release` and `open-installed` ([release-update.md](./release-update.md)).
+- Launch the dev build with `control-meetily launch` from the repo root. Require `ready:` and an all-`ok` `control-meetily doctor`. Test changes here first. Use a published release (`install-release`, `open-installed`) only for what the dev build cannot show ([release-update.md](./release-update.md)).
 - A first-run baseline is `control-meetily reset-data` before `launch`. It moves the data dir aside and never deletes it.
 - No models are installed on this machine, by decision. Since Phase 4, onboarding downloads nothing: step 3 is the LLM form, step 4 the STT form. Transcription needs an STT gateway: the real one from `.env`, or the fake one (see SKILL.md, "Download no models").
 - Recording also needs Microphone and System Audio permission for the dev binary `target/debug/meetily`.
