@@ -97,7 +97,6 @@ tauri-plugin-single-instance = "=2.3.7"
 
 # macOS-only app (Apple Silicon)
 cidre = { git = "https://github.com/yury/cidre", rev = "a9587fa", features = ["av"] }
-futures-channel = "0.3.31"
 
 [dev-dependencies]
 tempfile = "3.3.0"

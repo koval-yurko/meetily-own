@@ -204,21 +204,6 @@ pub async fn track_user_first_launch() -> Result<(), String> {
     }
 }
 
-// Summary generation analytics commands
-#[command]
-pub async fn track_summary_generation_started(model_provider: String, model_name: String, transcript_length: usize) -> Result<(), String> {
-    let client = {
-        let guard = ANALYTICS_CLIENT.lock().unwrap();
-        guard.as_ref().cloned()
-    };
-    
-    if let Some(client) = client {
-        client.track_summary_generation_started(&model_provider, &model_name, transcript_length).await
-    } else {
-        Err("Analytics client not initialized".to_string())
-    }
-}
-
 #[command]
 pub async fn track_summary_generation_completed(model_provider: String, model_name: String, success: bool, duration_seconds: Option<u64>, error_message: Option<String>) -> Result<(), String> {
     let client = {
@@ -275,7 +260,6 @@ pub async fn track_custom_prompt_used(prompt_length: usize) -> Result<(), String
     }
 }
 
-#[command]
 pub async fn track_meeting_ended(
     transcription_provider: String,
     transcription_model: String,
