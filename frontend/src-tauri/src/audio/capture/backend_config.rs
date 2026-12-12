@@ -129,11 +129,6 @@ pub fn set_current_backend(backend: AudioCaptureBackend) {
     BACKEND_CONFIG.set(backend);
 }
 
-/// Get available backends
-pub fn get_available_backends() -> Vec<AudioCaptureBackend> {
-    BACKEND_CONFIG.available()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

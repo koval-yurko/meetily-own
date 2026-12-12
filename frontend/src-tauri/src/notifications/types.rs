@@ -203,15 +203,6 @@ impl Notification {
         .with_timeout(NotificationTimeout::Never)
     }
 
-    pub fn test_notification() -> Self {
-        Notification::new(
-            "Meetily-Own",
-            "This is a test notification to verify the system is working correctly",
-            NotificationType::Test
-        )
-        .with_priority(NotificationPriority::Normal)
-        .with_timeout(NotificationTimeout::Seconds(5))
-    }
 }
 
 #[cfg(test)]

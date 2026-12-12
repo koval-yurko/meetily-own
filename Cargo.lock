@@ -3018,7 +3018,6 @@ dependencies = [
  "dirs 5.0.1",
  "ebur128",
  "ffmpeg-sidecar",
- "futures-channel",
  "futures-util",
  "lazy_static",
  "libc",
