@@ -7,7 +7,7 @@ Meetily-Own is a fork of [Meetily](https://github.com/Zackriya-Solutions/meetily
 We want our own version of the app for these reasons:
 
 - **External services instead of local models.** Transcription uses an external speech-to-text service, and summaries use an external LLM. The app downloads and runs no models.
-- **A Python backend.** A Python sidecar will replace most of the Rust backend logic (database, summaries, transcription).
+- **A Python backend.** A Python sidecar owns the data and the services (database, summaries, transcription). Rust does only the native work: audio capture, mixing, VAD, the recording file, the tray and the permissions.
 - **macOS only.** The app supports macOS on Apple Silicon. Windows and Linux are removed.
 - **Our own releases and updates.** Each commit to `master` publishes a signed release, and the app updates from this repository.
 - **Installs next to Meetily.** The app has its own name, bundle identifier and data folder, so you can install both apps on the same Mac.

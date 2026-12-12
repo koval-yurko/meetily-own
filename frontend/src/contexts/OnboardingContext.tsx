@@ -2,6 +2,7 @@
 
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { backendFetch } from '@/services/backendService';
 import type { PermissionStatus, OnboardingPermissions } from '@/types/onboarding';
 
 interface OnboardingStatus {
@@ -52,64 +53,16 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
     initializeDatabaseInBackground();
   }, []);
 
-  // Initialize database silently in background (moved from SetupOverviewStep)
+  // First launch: the backend imports an older Meetily database it finds, or creates a new one.
   const initializeDatabaseInBackground = async () => {
     try {
-      console.log('[OnboardingContext] Starting background database initialization');
-      const isFirstLaunch = await invoke<boolean>('check_first_launch');
-
-      if (!isFirstLaunch) {
-        console.log('[OnboardingContext] Database exists, skipping initialization');
-        setDatabaseExists(true);
-        return;
-      }
-
-      // First launch - attempt auto-detection and import
-      await performAutoDetection();
+      const result = await backendFetch<{ status: string }>('/database/setup', { method: 'POST' });
+      console.log('[OnboardingContext] Database setup:', result.status);
+      setDatabaseExists(true);
     } catch (error) {
       console.error('[OnboardingContext] Database initialization failed:', error);
       // Don't throw - database init failure shouldn't block onboarding
     }
-  };
-
-  const performAutoDetection = async () => {
-    // Check Homebrew (macOS only)
-    if (typeof navigator !== 'undefined' && navigator.platform?.toLowerCase().includes('mac')) {
-      const homebrewDbPath = '/usr/local/var/meetily/meeting_minutes.db';
-      try {
-        const homebrewCheck = await invoke<{ exists: boolean; size: number } | null>(
-          'check_homebrew_database',
-          { path: homebrewDbPath }
-        );
-
-        if (homebrewCheck?.exists) {
-          console.log('[OnboardingContext] Found Homebrew database, importing');
-          await invoke('import_and_initialize_database', { legacyDbPath: homebrewDbPath });
-          setDatabaseExists(true);
-          return;
-        }
-      } catch (e) {
-        console.log('[OnboardingContext] Homebrew check failed, continuing:', e);
-      }
-    }
-
-    // Check default legacy database location
-    try {
-      const legacyPath = await invoke<string | null>('check_default_legacy_database');
-      if (legacyPath) {
-        console.log('[OnboardingContext] Found legacy database, importing');
-        await invoke('import_and_initialize_database', { legacyDbPath: legacyPath });
-        setDatabaseExists(true);
-        return;
-      }
-    } catch (e) {
-      console.log('[OnboardingContext] Legacy check failed, continuing:', e);
-    }
-
-    // No legacy database found - initialize fresh
-    console.log('[OnboardingContext] No legacy database found, initializing fresh');
-    await invoke('initialize_fresh_database');
-    setDatabaseExists(true);
   };
 
   const isCompletingRef = useRef(false);
@@ -133,9 +86,9 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
 
   const checkDatabaseStatus = async () => {
     try {
-      const isFirstLaunch = await invoke<boolean>('check_first_launch');
-      setDatabaseExists(!isFirstLaunch);
-      console.log('[OnboardingContext] Database exists:', !isFirstLaunch);
+      const { exists } = await backendFetch<{ exists: boolean }>('/database/status');
+      setDatabaseExists(exists);
+      console.log('[OnboardingContext] Database exists:', exists);
     } catch (error) {
       console.error('[OnboardingContext] Failed to check database status:', error);
       setDatabaseExists(false);

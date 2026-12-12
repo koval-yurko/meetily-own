@@ -8,7 +8,7 @@ These instructions apply to AI coding agents working in this repository.
 - The supported app lives in `frontend/`: Next.js/React provides the UI, and the Rust/Tauri core handles native behavior, audio capture, mixing, VAD, and recording to file. The Python sidecar `meetily-own-backend` (`python-backend/`) owns the database, the meetings API, transcription, and summaries.
 - Transcription and summaries use external services through the Python sidecar (`python-backend/`): the STT-B gateway (live `/v1/listen` and batch) and an OpenAI-compatible LLM. The app downloads and runs no model. Rust streams the VAD speech chunks to the sidecar (`WS /transcribe`).
 - Frontend code invokes Tauri commands; Rust emits events that update frontend state. Preserve existing command contracts, event payloads, and state ownership.
-- `backend/` is an unsupported legacy archive, not a runtime dependency or a place to add new application behavior. Its FastAPI/CORS behavior is not a supported production API.
+- Rust does native work only. All data (database, first launch, legacy-database import, settings) belongs to the Python sidecar; do not add database code to Rust.
 
 See [architecture and audio pipeline](docs/architecture.md), including [frontend/native communication](docs/architecture.md#frontend-and-native-communication) and [transcription and summaries](docs/architecture.md#transcription-and-summaries), and the [external STT and LLM interfaces](docs/architecture/model-interfaces.md).
 
@@ -49,7 +49,7 @@ See [build and platform setup](docs/BUILDING.md) and [development commands and d
 | Area | Start here |
 | --- | --- |
 | Tauri entry point and command registration | [lib.rs](frontend/src-tauri/src/lib.rs) |
-| Meeting persistence | Python sidecar: [db.py](python-backend/src/meetily_backend/db.py) (schema migrations), [meetings.py](python-backend/src/meetily_backend/meetings.py), [settings.py](python-backend/src/meetily_backend/settings.py); [transcription_jobs.py](python-backend/src/meetily_backend/transcription_jobs.py) (import, re-transcription); Rust [database/](frontend/src-tauri/src/database/) still serves the first launch, the legacy-database import and `open_meeting_folder` |
+| Meeting persistence | Python sidecar: [db.py](python-backend/src/meetily_backend/db.py) (schema migrations), [meetings.py](python-backend/src/meetily_backend/meetings.py), [settings.py](python-backend/src/meetily_backend/settings.py); [transcription_jobs.py](python-backend/src/meetily_backend/transcription_jobs.py) (import, re-transcription); first launch and legacy-database import: [database_setup.py](python-backend/src/meetily_backend/database_setup.py) |
 | Recording commands and lifecycle | [recording_commands.rs](frontend/src-tauri/src/audio/recording_commands.rs), [recording_manager.rs](frontend/src-tauri/src/audio/recording_manager.rs) |
 | Device discovery and platform configuration | [devices/](frontend/src-tauri/src/audio/devices/) |
 | Audio permissions | [permissions.rs](frontend/src-tauri/src/audio/permissions.rs) |

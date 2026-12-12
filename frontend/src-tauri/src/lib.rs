@@ -43,11 +43,9 @@ pub mod api;
 pub mod audio;
 pub mod backend_sidecar;
 pub mod console_utils;
-pub mod database;
 pub mod doodle;
 pub mod notifications;
 pub mod onboarding;
-pub mod state;
 pub mod tray;
 pub mod utils;
 
@@ -553,12 +551,6 @@ pub fn run() {
             //     });
             // }
 
-            // Initialize database (handles first launch detection and conditional setup)
-            tauri::async_runtime::block_on(async {
-                database::setup::initialize_database_on_startup(&_app.handle()).await
-            })
-            .expect("Failed to initialize database");
-
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -633,14 +625,7 @@ pub fn run() {
             console_utils::show_console,
             console_utils::hide_console,
             console_utils::toggle_console,
-            api::api_get_profile,
-            api::api_save_profile,
-            api::api_update_profile,
-            // api::api_get_auto_generate_setting,
-            // api::api_save_auto_generate_setting,
             api::open_meeting_folder,
-            api::test_backend_connection,
-            api::debug_backend_connection,
             api::open_external_url,
             audio::recording_preferences::get_recording_preferences,
             audio::recording_preferences::set_recording_preferences,
@@ -677,17 +662,7 @@ pub fn run() {
             audio::permissions::check_screen_recording_permission_command,
             audio::permissions::request_screen_recording_permission_command,
             audio::permissions::trigger_system_audio_permission_command,
-            // Database import commands
-            database::commands::check_first_launch,
-            database::commands::select_legacy_database_path,
-            database::commands::detect_legacy_database,
-            database::commands::check_default_legacy_database,
-            database::commands::check_homebrew_database,
-            database::commands::import_and_initialize_database,
-            database::commands::initialize_fresh_database,
-            // Database path commands
-            database::commands::get_database_directory,
-            database::commands::open_database_folder,
+            api::open_database_folder,
             // Onboarding commands
             onboarding::get_onboarding_status,
             onboarding::save_onboarding_status_cmd,
@@ -709,18 +684,6 @@ pub fn run() {
                 tauri::RunEvent::Exit => {
                     log::info!("Application exiting, cleaning up resources...");
                     tauri::async_runtime::block_on(async {
-                        // Clean up database connection and checkpoint WAL
-                        if let Some(app_state) = _app_handle.try_state::<state::AppState>() {
-                            log::info!("Starting database cleanup...");
-                            if let Err(e) = app_state.db_manager.cleanup().await {
-                                log::error!("Failed to cleanup database: {}", e);
-                            } else {
-                                log::info!("Database cleanup completed successfully");
-                            }
-                        } else {
-                            log::warn!("AppState not available for database cleanup (likely first launch)");
-                        }
-
                         if let Some(backend) = _app_handle.try_state::<backend_sidecar::BackendSidecarState>() {
                             log::info!("Stopping backend sidecar...");
                             backend.stop().await;

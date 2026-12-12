@@ -4,6 +4,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 import { SelectedDevices } from '@/components/DeviceSelection';
 import { configService, ModelConfig } from '@/services/configService';
 import { invoke } from '@tauri-apps/api/core';
+import { backendFetch } from '@/services/backendService';
 import Analytics from '@/lib/analytics';
 import { toast } from 'sonner';
 import { BetaFeatures, BetaFeatureKey, loadBetaFeatures, saveBetaFeatures } from '@/types/betaFeatures';
@@ -199,7 +200,7 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
 
       // Load storage locations
       const [dbDir, recordingsDir] = await Promise.all([
-        invoke<string>('get_database_directory'),
+        backendFetch<{ directory: string }>('/database/status').then(status => status.directory),
         invoke<string>('get_default_recordings_folder_path')
       ]);
 

@@ -222,14 +222,24 @@ pub async fn get_backend_url(state: State<'_, BackendSidecarState>) -> Result<Ba
     state.url(HEALTH_TIMEOUT).await
 }
 
-/// Runs the schema migrations in the backend (it owns the schema) and waits for them.
-pub async fn migrate_database(app: &AppHandle) -> Result<(), String> {
+/// Backend URL for a route; each segment is percent-encoded, so an id like "../x" stays 1 segment.
+fn route_url(base: &str, segments: &[&str]) -> Result<url::Url, String> {
+    let mut url = url::Url::parse(base).map_err(|e| e.to_string())?;
+    url.path_segments_mut()
+        .map_err(|_| "The backend URL has no path".to_string())?
+        .clear()
+        .extend(segments);
+    Ok(url)
+}
+
+/// GET a JSON route of the backend from Rust (the frontend calls the backend with backendFetch()).
+pub async fn get_json<R: tauri::Runtime>(app: &AppHandle<R>, segments: &[&str]) -> Result<serde_json::Value, String> {
     let sidecar = app
         .try_state::<BackendSidecarState>()
         .ok_or("The backend is not set up.")?;
     let backend = sidecar.url(HEALTH_TIMEOUT).await?;
     let response = reqwest::Client::new()
-        .post(format!("{}/database/migrate", backend.url))
+        .get(route_url(&backend.url, segments)?)
         .bearer_auth(&backend.token)
         .send()
         .await
@@ -237,7 +247,7 @@ pub async fn migrate_database(app: &AppHandle) -> Result<(), String> {
     if !response.status().is_success() {
         return Err(format!("HTTP {}", response.status()));
     }
-    Ok(())
+    response.json().await.map_err(|e| e.to_string())
 }
 
 /// Stops the backend before the updater replaces the app bundle. The new version starts it again.
@@ -324,6 +334,13 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
         sidecar.stop().await;
         tokio::time::timeout(Duration::from_secs(5), task).await.unwrap().unwrap();
         assert_eq!(starts(dir.path()).len(), 3);
+    }
+
+    #[test]
+    fn route_url_encodes_each_segment() {
+        let url = route_url("http://127.0.0.1:5000", &["meetings", "../settings/model", "metadata"]).unwrap();
+        assert_eq!(url.as_str(), "http://127.0.0.1:5000/meetings/..%2Fsettings%2Fmodel/metadata");
+        assert_eq!(route_url("http://127.0.0.1:5000", &["settings", "model"]).unwrap().path(), "/settings/model");
     }
 
     #[test]

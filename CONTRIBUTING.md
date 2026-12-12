@@ -1,6 +1,6 @@
 # Contributing to Meetily
 
-Thank you for contributing to Meetily! Current application work belongs in `frontend/` and its Rust/Tauri core; `backend/` is an unsupported legacy archive.
+Thank you for contributing to Meetily! Current application work belongs in `frontend/` (the UI and the Rust/Tauri core) and `python-backend/` (the Python sidecar).
 
 ## Before You Start
 

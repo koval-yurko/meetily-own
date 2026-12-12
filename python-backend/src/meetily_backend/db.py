@@ -31,7 +31,7 @@ _HISTORY_TABLE = """CREATE TABLE IF NOT EXISTS _sqlx_migrations (
 
 
 class DatabaseNotReady(Exception):
-    """The database file does not exist yet: the Rust app creates it after onboarding or a legacy import."""
+    """The database file does not exist yet: onboarding creates or imports it (POST /database/setup)."""
 
 
 def load_migrations(directory: Path = MIGRATIONS_DIR) -> list[tuple[int, str, bytes]]:
@@ -89,7 +89,7 @@ class Database:
     def connect(self) -> sqlite3.Connection:
         """A new connection (1 per request). Runs the migrations on the first call."""
         if self.path is None or not self.path.exists():
-            # Do not create the file: the Rust app detects the first launch from its absence.
+            # Do not create the file: its absence means first launch (GET /database/status).
             raise DatabaseNotReady()
         conn = sqlite3.connect(self.path, timeout=10, autocommit=True, check_same_thread=False)
         conn.row_factory = sqlite3.Row

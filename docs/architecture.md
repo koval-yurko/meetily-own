@@ -54,18 +54,18 @@ graph TD
 *   **Audio:** captures the microphone (cpal) and the system audio (Core Audio). It mixes the 2 streams and selects speech with Silero VAD.
 *   **Recording:** saves the mixed audio to a file with the bundled `ffmpeg`.
 *   **Transcription bridge:** [bridge.rs](../frontend/src-tauri/src/audio/transcription/bridge.rs) sends each VAD speech chunk to the sidecar and emits the transcript as Tauri events.
-*   **Legacy database:** [database/](../frontend/src-tauri/src/database/) handles the first launch and the import of a legacy database.
+*   **Native helpers:** [api.rs](../frontend/src-tauri/src/api/api.rs) opens the meeting folder and the data folder in Finder. Rust has no database code.
 
 ### Python Sidecar
 
 *   Lives in [python-backend/](../python-backend/). The app bundles it as a frozen binary.
-*   Owns the SQLite database and the meetings API.
+*   Owns the SQLite database and the meetings API. On the first launch it creates the database, or imports the database of an older Meetily install ([database_setup.py](../python-backend/src/meetily_backend/database_setup.py)).
 *   Sends audio to the external STT service: live (`WS /transcribe`), batch re-transcription, and audio file import.
 *   Generates summaries with an external OpenAI-compatible LLM.
 
 ## Frontend and Native Communication
 
-The supported application uses Tauri commands and events, and the HTTP API of the Python sidecar in `python-backend/`. The Python/FastAPI, Docker, and standalone whisper-server code under `backend/` is an unsupported legacy archive.
+The supported application uses Tauri commands and events, and the HTTP API of the Python sidecar in `python-backend/`.
 
 - Frontend code calls Rust commands with `invoke` from `@tauri-apps/api/core`. Command registration lives in [lib.rs](../frontend/src-tauri/src/lib.rs); implementations delegate to the relevant Rust service.
 - Rust emits events through Tauri, and frontend listeners update React state. Check the current command arguments and event payloads before changing either side of the interface.

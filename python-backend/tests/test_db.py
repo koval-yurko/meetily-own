@@ -1,9 +1,11 @@
 import hashlib
 import sqlite3
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
+from meetily_backend import database_setup
 from meetily_backend.app import create_app
 from meetily_backend.db import DB_NAME, load_migrations, migrate
 
@@ -139,9 +141,107 @@ def test_settings_round_trip(client):
     assert client.get("/settings/transcript").status_code == 404  # removed in Phase 4: /settings/stt
 
 
-def test_migrate_route_creates_the_schema_in_a_new_file(tmp_path):
-    c = TestClient(create_app(TOKEN, tmp_path), headers=AUTH)
-    assert c.post("/database/migrate").status_code == 503  # no file yet
-    (tmp_path / DB_NAME).touch()  # the Rust app creates the empty file
-    assert c.post("/database/migrate").json() == {"status": "ok"}
+@pytest.fixture
+def no_homebrew(monkeypatch, tmp_path):
+    """The tests never read a real Homebrew database of the developer's Mac."""
+    monkeypatch.setattr(database_setup, "HOMEBREW_DBS", [tmp_path / "homebrew" / "meeting_minutes.db"])
+    return tmp_path / "homebrew" / "meeting_minutes.db"
+
+
+def test_setup_creates_a_fresh_database_with_default_settings(tmp_path, no_homebrew):
+    data = tmp_path / "data"
+    data.mkdir()
+    c = TestClient(create_app(TOKEN, data), headers=AUTH)
+    assert c.get("/database/status").json() == {"exists": False, "directory": str(data)}
+    assert c.get("/meetings").status_code == 503  # first launch: no file yet
+
+    assert c.post("/database/setup").json() == {"status": "created"}
+    assert c.get("/database/status").json()["exists"] is True
     assert c.get("/meetings").json() == []
+    assert c.get("/settings/model").json() == {
+        "provider": "custom-openai", "model": "", "whisperModel": "large-v3", "ollamaEndpoint": None,
+    }
+    assert c.post("/database/setup").json() == {"status": "exists"}  # a 2nd call changes nothing
+    assert sorted(p.name for p in data.iterdir()) == [DB_NAME]  # no .tmp file left
+
+
+def fastapi_backend_database(path):
+    """A database of the old FastAPI backend (its last schema) with 1 meeting, 1 transcript and its settings."""
+    conn = open_db(path)
+    conn.executescript((Path(__file__).parent / "fixtures" / "legacy_backend_schema.sql").read_text())
+    conn.execute(
+        "INSERT INTO meetings (id, title, created_at, updated_at, folder_path) VALUES ('m-api', 'API meeting', '2025-09-20 10:00:00.5', '2025-09-20 10:00:00.5', '/tmp/rec')"
+    )
+    conn.execute(
+        "INSERT INTO transcripts (id, meeting_id, transcript, timestamp, audio_start_time) VALUES ('t1', 'm-api', 'Hello budget team', '10:00', 1.5)"
+    )
+    conn.execute("INSERT INTO settings (id, provider, model, whisperModel, openaiApiKey) VALUES ('1', 'openai', 'gpt-4o', 'large-v3', 'sk-old')")
+    conn.execute("INSERT INTO transcript_settings (id, provider, model, deepgramApiKey) VALUES ('1', 'deepgram', 'nova', 'dg-old')")
+    conn.close()
+
+
+@pytest.mark.parametrize("where", ["data_dir", "homebrew"])
+def test_setup_imports_a_fastapi_backend_database(tmp_path, no_homebrew, where):
+    data = tmp_path / "data"
+    data.mkdir()
+    legacy = data / database_setup.LEGACY_NAME if where == "data_dir" else no_homebrew
+    legacy.parent.mkdir(exist_ok=True)
+    fastapi_backend_database(legacy)
+    c = TestClient(create_app(TOKEN, data), headers=AUTH)
+
+    assert c.post("/database/setup").json() == {"status": "imported"}
+    assert [m["title"] for m in c.get("/meetings").json()] == ["API meeting"]
+    assert c.get("/meetings/m-api/metadata").json()["folder_path"] == "/tmp/rec"
+    transcript = c.get("/meetings/m-api/transcripts", params={"limit": 10}).json()
+    assert "Hello budget team" in str(transcript) and "1.5" in str(transcript)
+    assert c.get("/settings/model").json()["model"] == "gpt-4o"
+    conn = open_db(data / DB_NAME)
+    assert conn.execute("SELECT count(*) FROM _sqlx_migrations").fetchone()[0] == len(load_migrations())
+    # No plain-text key survives the import: the old LLM key is removed, the old STT settings are not copied.
+    assert conn.execute("SELECT openaiApiKey FROM settings").fetchone() == (None,)
+    assert conn.execute("SELECT count(*) FROM transcript_settings").fetchone() == (0,)
+
+
+def test_setup_imports_a_rust_app_database(tmp_path, no_homebrew):
+    data = tmp_path / "data"
+    data.mkdir()
+    legacy = data / database_setup.LEGACY_NAME
+    old_database(legacy, upto=3)  # an older app version: 3 migrations applied by sqlx
+    c = TestClient(create_app(TOKEN, data), headers=AUTH)
+
+    assert c.post("/database/setup").json() == {"status": "imported"}
+    assert [m["title"] for m in c.get("/meetings").json()] == ["Old meeting"]
+    assert c.get("/settings/model").json() is None  # an import keeps the old settings (none here)
+    assert legacy.exists()  # the source stays as it was
+    conn = open_db(data / DB_NAME)
+    assert conn.execute("SELECT count(*) FROM _sqlx_migrations").fetchone()[0] == len(load_migrations())
+
+
+def test_setup_copies_pages_still_in_the_wal_file(tmp_path, no_homebrew):
+    data = tmp_path / "data"
+    data.mkdir()
+    legacy = data / database_setup.LEGACY_NAME
+    old_database(legacy, upto=3)
+    writer = open_db(legacy)
+    writer.execute("PRAGMA journal_mode=WAL")
+    writer.execute("PRAGMA wal_autocheckpoint=0")
+    writer.execute("INSERT INTO meetings (id, title, created_at, updated_at) VALUES ('m-wal', 'In WAL', '2025-09-21', '2025-09-21')")
+    assert (data / (database_setup.LEGACY_NAME + "-wal")).stat().st_size > 0
+    c = TestClient(create_app(TOKEN, data), headers=AUTH)
+    assert c.post("/database/setup").json() == {"status": "imported"}
+    writer.close()
+    assert sorted(m["title"] for m in c.get("/meetings").json()) == ["In WAL", "Old meeting"]
+
+
+def test_failed_import_leaves_no_file(tmp_path, no_homebrew):
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / database_setup.LEGACY_NAME).write_bytes(b"not a database")
+    c = TestClient(create_app(TOKEN, data), headers=AUTH, raise_server_exceptions=False)
+    assert c.post("/database/setup").status_code == 500
+    assert sorted(p.name for p in data.iterdir()) == [database_setup.LEGACY_NAME]
+    assert c.get("/database/status").json()["exists"] is False  # the next start is a first launch again
+
+
+def test_setup_without_data_dir_is_503():
+    assert TestClient(create_app(TOKEN), headers=AUTH).post("/database/setup").status_code == 503
