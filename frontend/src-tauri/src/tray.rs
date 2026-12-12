@@ -265,10 +265,7 @@ async fn get_current_recording_state() -> RecordingState {
     }
 }
 
-/// Check if recording is allowed based on onboarding status and transcription model availability
-/// Returns true if:
-/// - Onboarding is complete (user may prefer Whisper later), OR
-/// - Parakeet transcription model is ready (downloaded)
+/// Recording is allowed once onboarding is complete (the STT settings are set there).
 async fn check_can_record<R: Runtime>(app: &AppHandle<R>) -> bool {
     // First check if onboarding is complete
     let onboarding_complete = match crate::onboarding::load_onboarding_status(app).await {
@@ -290,7 +287,6 @@ pub async fn update_tray_menu_async<R: Runtime>(app: &AppHandle<R>) {
     log::info!("Tray: Current recording state: {:?}", recording_state);
 
     // Determine if recording should be allowed
-    // Only block recording during incomplete onboarding when no transcription model is ready
     let can_record = check_can_record(app).await;
     log::info!("Tray: can_record: {}", can_record);
 

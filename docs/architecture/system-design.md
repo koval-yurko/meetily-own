@@ -1,6 +1,6 @@
 # Meetily System Design: current Rust core and target Python sidecar
 
-Status: proposal. No application code changed.
+Status: implemented. Phases 0-5 of the [refactor plan](refactor-plan.md) are done (updated 2026-12-12). The app now has the target design: macOS only, the Python sidecar, external STT and LLM, no local models and no GPU code. The sections and columns named "current" describe the app before the refactor (2026-12-06). They are kept as the design record.
 Date: 2026-12-06.
 Decision (2026-12-06): the target uses **external** speech-to-text and an **external** LLM. The app ships and downloads **no models**. See [section 9](#9-external-stt-and-llm-no-local-models).
 Decisions (2026-12-06): **macOS only** (Apple Silicon); **no upstream sync** with Meetily; the app is signed with the owner's **Developer ID** and notarized (changed 2026-12-10 from a self-signed certificate, see [section 8.2](#82-target-own-update-channel)).
@@ -413,7 +413,7 @@ Problems for the fork:
 2. The fork cannot sign updates for the current `pubkey`.
 3. `releases/latest/download/...` ignores draft releases. A draft release never reaches the users.
 4. The version is a fixed value in `tauri.conf.json` (`0.5.0`). A second release with the same version fails at the tag check.
-5. `release.yml` sets `sign-binaries: true`. The macOS signing steps in `build.yml` need the `APPLE_*` secrets, and the fork does not have them yet. The Windows sign script (`frontend/src-tauri/scripts/sign-windows.ps1`) skips signing when `DIGICERT_KEYPAIR_ALIAS` is not set.
+5. `release.yml` sets `sign-binaries: true`. The macOS signing steps in `build.yml` need the `APPLE_*` secrets, and the fork does not have them yet. The Windows sign script (`frontend/src-tauri/scripts/sign-windows.ps1`) skipped signing when `DIGICERT_KEYPAIR_ALIAS` was not set. Phase 5 deleted this script and all Windows builds.
 6. The update dialog does not check if a recording is active. An install restarts the app.
 
 ### 8.2 Target: own update channel

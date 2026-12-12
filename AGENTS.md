@@ -4,13 +4,13 @@ These instructions apply to AI coding agents working in this repository.
 
 ## Project Overview
 
-- Meetily is a desktop application for recording meetings, transcribing audio, and generating summaries.
-- The supported app lives in `frontend/`: Next.js/React provides the UI, and the Rust/Tauri core handles native behavior, audio, persistence, transcription, and summary orchestration.
+- Meetily is a desktop application for macOS (Apple Silicon) for recording meetings, transcribing audio, and generating summaries.
+- The supported app lives in `frontend/`: Next.js/React provides the UI, and the Rust/Tauri core handles native behavior, audio capture, mixing, VAD, and recording to file. The Python sidecar `meetily-own-backend` (`python-backend/`) owns the database, the meetings API, transcription, and summaries.
 - Transcription and summaries use external services through the Python sidecar (`python-backend/`): the STT-B gateway (live `/v1/listen` and batch) and an OpenAI-compatible LLM. The app downloads and runs no model. Rust streams the VAD speech chunks to the sidecar (`WS /transcribe`).
 - Frontend code invokes Tauri commands; Rust emits events that update frontend state. Preserve existing command contracts, event payloads, and state ownership.
 - `backend/` is an unsupported legacy archive, not a runtime dependency or a place to add new application behavior. Its FastAPI/CORS behavior is not a supported production API.
 
-See [architecture and audio pipeline](docs/architecture.md), including [frontend/native communication](docs/architecture.md#frontend-and-native-communication) and the [external STT and LLM interfaces](docs/architecture/model-interfaces.md) (`docs/architecture.md` still describes the old local models until refactor Phase 5).
+See [architecture and audio pipeline](docs/architecture.md), including [frontend/native communication](docs/architecture.md#frontend-and-native-communication) and [transcription and summaries](docs/architecture.md#transcription-and-summaries), and the [external STT and LLM interfaces](docs/architecture/model-interfaces.md).
 
 ## Development Commands
 
@@ -26,7 +26,7 @@ Before running desktop dev/build commands, complete the [first-run sidecar setup
 
 Use the Tauri app for development and validation; a standalone Next.js server does not exercise native commands, audio, or permissions.
 
-See [build and platform setup](docs/BUILDING.md), [development commands and debugging](docs/BUILDING.md#development-commands-and-debugging), and [GPU acceleration](docs/GPU_ACCELERATION.md) for prerequisites and platform-specific options. After sidecar preparation, prefer the package scripts over clean-run wrappers, which can remove dependencies and generated output.
+See [build and platform setup](docs/BUILDING.md) and [development commands and debugging](docs/BUILDING.md#development-commands-and-debugging) for prerequisites. After sidecar preparation, prefer the package scripts over clean-run wrappers, which can remove dependencies and generated output.
 
 ## Working in This Repository
 
@@ -49,13 +49,15 @@ See [build and platform setup](docs/BUILDING.md), [development commands and debu
 | Area | Start here |
 | --- | --- |
 | Tauri entry point and command registration | [lib.rs](frontend/src-tauri/src/lib.rs) |
-| Meeting persistence | Python sidecar: [db.py](python-backend/src/meetily_backend/db.py) (schema migrations), [meetings.py](python-backend/src/meetily_backend/meetings.py), [settings.py](python-backend/src/meetily_backend/settings.py); [transcription_jobs.py](python-backend/src/meetily_backend/transcription_jobs.py) (import, re-transcription); Rust [database/](frontend/src-tauri/src/database/) still serves onboarding and `open_meeting_folder` |
+| Meeting persistence | Python sidecar: [db.py](python-backend/src/meetily_backend/db.py) (schema migrations), [meetings.py](python-backend/src/meetily_backend/meetings.py), [settings.py](python-backend/src/meetily_backend/settings.py); [transcription_jobs.py](python-backend/src/meetily_backend/transcription_jobs.py) (import, re-transcription); Rust [database/](frontend/src-tauri/src/database/) still serves the first launch, the legacy-database import and `open_meeting_folder` |
 | Recording commands and lifecycle | [recording_commands.rs](frontend/src-tauri/src/audio/recording_commands.rs), [recording_manager.rs](frontend/src-tauri/src/audio/recording_manager.rs) |
 | Device discovery and platform configuration | [devices/](frontend/src-tauri/src/audio/devices/) |
 | Audio permissions | [permissions.rs](frontend/src-tauri/src/audio/permissions.rs) |
 | Audio capture | [capture/](frontend/src-tauri/src/audio/capture/) |
 | Mixing, resampling, and VAD | [pipeline.rs](frontend/src-tauri/src/audio/pipeline.rs), [vad.rs](frontend/src-tauri/src/audio/vad.rs) |
 | Recording output | [recording_saver.rs](frontend/src-tauri/src/audio/recording_saver.rs) |
+| Backend sidecar start, health and restart | [backend_sidecar.rs](frontend/src-tauri/src/backend_sidecar.rs), [python-backend/](python-backend/) |
+| Audio file import (file dialog and validation) | [import.rs](frontend/src-tauri/src/audio/import.rs); the import job runs in [transcription_jobs.py](python-backend/src/meetily_backend/transcription_jobs.py) |
 | Live transcription bridge (Rust → sidecar) | [transcription/bridge.rs](frontend/src-tauri/src/audio/transcription/bridge.rs) |
 | STT adapters, `WS /transcribe`, STT settings | [stt.py](python-backend/src/meetily_backend/stt.py), [transcribe.py](python-backend/src/meetily_backend/transcribe.py), [stt_settings.py](python-backend/src/meetily_backend/stt_settings.py) |
 | Summaries, templates and the LLM client (Python sidecar) | [summary.py](python-backend/src/meetily_backend/summary.py), [llm.py](python-backend/src/meetily_backend/llm.py), [llm_settings.py](python-backend/src/meetily_backend/llm_settings.py) |
@@ -63,7 +65,7 @@ See [build and platform setup](docs/BUILDING.md), [development commands and debu
 
 ## Verification and Privacy
 
-- Exercise the changed path in the Tauri app when application behavior changes. Check relevant platform permissions, devices, and models for native/audio work.
+- Exercise the changed path in the Tauri app when application behavior changes. Check relevant platform permissions, devices, and the external STT and LLM settings for native/audio work.
 - Use existing frontend tests under `frontend/tests/` and Rust tests for the affected subsystem. Inspect their runner and configuration before choosing commands; do not assume a `pnpm test` script exists.
 - For documentation-only changes, check links and any changed commands or configuration rather than building the app unnecessarily.
 - Report exactly what ran, observed results, the platform, and what remains untested. Never invent build, test, or hardware results.

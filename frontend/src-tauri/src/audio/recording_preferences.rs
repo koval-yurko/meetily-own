@@ -5,10 +5,8 @@ use tauri::{AppHandle, Runtime};
 use tauri_plugin_store::StoreExt;
 
 use anyhow::Result;
-#[cfg(target_os = "macos")]
 use log::error;
 
-#[cfg(target_os = "macos")]
 use crate::audio::capture::AudioCaptureBackend;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -27,7 +25,6 @@ pub struct RecordingPreferences {
     pub preferred_mic_device: Option<String>,
     #[serde(default)]
     pub preferred_system_device: Option<String>,
-    #[cfg(target_os = "macos")]
     #[serde(default)]
     pub system_audio_backend: Option<String>,
 }
@@ -43,7 +40,6 @@ impl Default for RecordingPreferences {
             migrated_from: [None, None],
             preferred_mic_device: None,
             preferred_system_device: None,
-            #[cfg(target_os = "macos")]
             system_audio_backend: Some("coreaudio".to_string()),
         }
     }
@@ -97,24 +93,16 @@ fn normalize_device_preferences(
     }
 }
 
-/// Start-time handling of a legacy selection that can't be resolved now. Linux rejects it
-/// (legacy IDs never map to Pulse names). Elsewhere the mic keeps its ID so
+/// Start-time handling of a legacy selection that can't be resolved now. The mic keeps its ID so
 /// `resolve_mic_or_default` falls back to the default mic with the switched toast, and system
 /// audio records the default output. The saved preference is untouched, so it still migrates
 /// once the device is back.
-fn unresolved_start_device(index: usize, id: String, linux: bool) -> Result<Option<String>, String> {
-    let role = if index == 0 { "microphone" } else { "system-audio" };
-    if linux {
-        return Err(format!(
-            "Your saved {} selection needs updating. Choose a device in Recording Settings.",
-            role
-        ));
-    }
+fn unresolved_start_device(index: usize, id: String) -> Option<String> {
     if index == 0 {
-        return Ok(Some(id));
+        return Some(id);
     }
     warn!("Saved system-audio device is unavailable; recording the default output instead");
-    Ok(None)
+    None
 }
 
 impl RecordingPreferences {
@@ -122,8 +110,7 @@ impl RecordingPreferences {
         &self,
         mic: Option<String>,
         system: Option<String>,
-        linux: bool,
-    ) -> Result<(Option<String>, Option<String>), String> {
+    ) -> (Option<String>, Option<String>) {
         let mut requested = [mic, system];
         let saved = [
             self.preferred_mic_device.as_deref(),
@@ -135,11 +122,11 @@ impl RecordingPreferences {
                 && requested[index].as_deref() == saved[index]
             {
                 let id = requested[index].take().unwrap();
-                requested[index] = unresolved_start_device(index, id, linux)?;
+                requested[index] = unresolved_start_device(index, id);
             }
         }
         let [mic, system] = requested;
-        Ok((mic, system))
+        (mic, system)
     }
 }
 
@@ -172,7 +159,6 @@ pub(super) async fn resolve_start_devices(
     system: Option<String>,
 ) -> Result<(Option<String>, Option<String>), String> {
     use super::devices::DeviceType;
-    let linux = cfg!(target_os = "linux");
     let mut requested = [mic, system];
     for (index, role) in [DeviceType::Input, DeviceType::Output]
         .into_iter()
@@ -204,13 +190,12 @@ pub(super) async fn resolve_start_devices(
             });
             requested[index] = match (resolved, devices) {
                 (Some(resolved), _) => Some(resolved),
-                (None, Err(e)) if linux => return Err(e.to_string()),
-                (None, _) => unresolved_start_device(index, id, linux)?,
+                (None, _) => unresolved_start_device(index, id),
             };
         }
     }
     let [mic, system] = requested;
-    prefs.start_device_selection(mic, system, linux)
+    Ok(prefs.start_device_selection(mic, system))
 }
 
 async fn normalize_legacy_preferences(prefs: &mut RecordingPreferences) {
@@ -231,35 +216,11 @@ async fn normalize_legacy_preferences(prefs: &mut RecordingPreferences) {
 
 /// Get the default recordings folder based on platform
 pub fn get_default_recordings_folder() -> PathBuf {
-    #[cfg(target_os = "windows")]
-    {
-        // Windows: %USERPROFILE%\Music\meetily-own-recordings
-        if let Some(music_dir) = dirs::audio_dir() {
-            music_dir.join("meetily-own-recordings")
-        } else {
-            // Fallback to Documents if Music folder is not available
-            dirs::document_dir()
-                .unwrap_or_else(|| PathBuf::from("."))
-                .join("meetily-own-recordings")
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    {
-        // macOS: ~/Movies/meetily-own-recordings
-        if let Some(movies_dir) = dirs::video_dir() {
-            movies_dir.join("meetily-own-recordings")
-        } else {
-            // Fallback to Documents if Movies folder is not available
-            dirs::document_dir()
-                .unwrap_or_else(|| PathBuf::from("."))
-                .join("meetily-own-recordings")
-        }
-    }
-
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    {
-        // Linux/Others: ~/Documents/meetily-own-recordings
+    // macOS: ~/Movies/meetily-own-recordings
+    if let Some(movies_dir) = dirs::video_dir() {
+        movies_dir.join("meetily-own-recordings")
+    } else {
+        // Fallback to Documents if Movies folder is not available
         dirs::document_dir()
             .unwrap_or_else(|| PathBuf::from("."))
             .join("meetily-own-recordings")
@@ -303,7 +264,6 @@ pub async fn load_recording_preferences<R: Runtime>(
             Ok(mut p) => {
                 info!("Loaded recording preferences from store");
                 // Update macOS backend to current value if needed
-                #[cfg(target_os = "macos")]
                 {
                     let backend = crate::audio::capture::get_current_backend();
                     p.system_audio_backend = Some(backend.to_string());
@@ -394,7 +354,6 @@ pub async fn save_recording_preferences<R: Runtime>(
     info!("Successfully persisted recording preferences to disk");
 
     // Save backend preference to global config
-    #[cfg(target_os = "macos")]
     if let Some(backend_str) = &preferences.system_audio_backend {
         if let Some(backend) = AudioCaptureBackend::from_string(backend_str) {
             info!("Setting audio capture backend to: {:?}", backend);
@@ -446,25 +405,8 @@ pub async fn open_recordings_folder<R: Runtime>(app: AppHandle<R>) -> Result<(),
 
     let folder_path = preferences.save_folder.to_string_lossy().to_string();
 
-    #[cfg(target_os = "windows")]
-    {
-        std::process::Command::new("explorer")
-            .arg(&folder_path)
-            .spawn()
-            .map_err(|e| format!("Failed to open folder: {}", e))?;
-    }
-
-    #[cfg(target_os = "macos")]
     {
         std::process::Command::new("open")
-            .arg(&folder_path)
-            .spawn()
-            .map_err(|e| format!("Failed to open folder: {}", e))?;
-    }
-
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    {
-        std::process::Command::new("xdg-open")
             .arg(&folder_path)
             .spawn()
             .map_err(|e| format!("Failed to open folder: {}", e))?;
@@ -490,89 +432,58 @@ pub async fn select_recording_folder<R: Runtime>(
 /// Get available audio capture backends for the current platform
 #[tauri::command]
 pub async fn get_available_audio_backends() -> Result<Vec<String>, String> {
-    #[cfg(target_os = "macos")]
-    {
-        let backends = crate::audio::capture::get_available_backends();
-        Ok(backends.iter().map(|b| b.to_string()).collect())
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    {
-        // Only ScreenCaptureKit available on non-macOS
-        Ok(vec!["screencapturekit".to_string()])
-    }
+    let backends = crate::audio::capture::get_available_backends();
+    Ok(backends.iter().map(|b| b.to_string()).collect())
 }
 
 /// Get current audio capture backend
 #[tauri::command]
 pub async fn get_current_audio_backend() -> Result<String, String> {
-    #[cfg(target_os = "macos")]
-    {
-        let backend = crate::audio::capture::get_current_backend();
-        Ok(backend.to_string())
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    {
-        Ok("screencapturekit".to_string())
-    }
+    let backend = crate::audio::capture::get_current_backend();
+    Ok(backend.to_string())
 }
 
 /// Set audio capture backend
 #[tauri::command]
 pub async fn set_audio_backend(backend: String) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    {
-        use crate::audio::capture::AudioCaptureBackend;
-        use crate::audio::permissions::{
-            check_screen_recording_permission, request_screen_recording_permission,
-        };
+    use crate::audio::capture::AudioCaptureBackend;
+    use crate::audio::permissions::{
+        check_screen_recording_permission, request_screen_recording_permission,
+    };
 
-        let backend_enum = AudioCaptureBackend::from_string(&backend)
-            .ok_or_else(|| format!("Invalid backend: {}", backend))?;
+    let backend_enum = AudioCaptureBackend::from_string(&backend)
+        .ok_or_else(|| format!("Invalid backend: {}", backend))?;
 
-        // If switching to Core Audio, log information about Audio Capture permission
-        if backend_enum == AudioCaptureBackend::CoreAudio {
-            info!("🔐 Core Audio backend requires Audio Capture permission (macOS 14.4+)");
-            info!("📍 Permission dialog will appear automatically when recording starts");
+    // If switching to Core Audio, log information about Audio Capture permission
+    if backend_enum == AudioCaptureBackend::CoreAudio {
+        info!("🔐 Core Audio backend requires Audio Capture permission (macOS 14.4+)");
+        info!("📍 Permission dialog will appear automatically when recording starts");
 
-            // Check if permission is already granted (this is informational only)
-            if !check_screen_recording_permission() {
-                warn!("⚠️  Audio Capture permission may not be granted");
+        // Check if permission is already granted (this is informational only)
+        if !check_screen_recording_permission() {
+            warn!("⚠️  Audio Capture permission may not be granted");
 
-                // Attempt to open System Settings (opens System Settings)
-                if let Err(e) = request_screen_recording_permission() {
-                    error!("Failed to open System Settings: {}", e);
-                }
-
-                return Err(
-                    "Core Audio requires Audio Capture permission. \
-                    The permission dialog will appear when you start recording. \
-                    If already denied, enable it in System Settings → Privacy & Security → Audio Capture, \
-                    then restart the app.".to_string()
-                );
+            // Attempt to open System Settings (opens System Settings)
+            if let Err(e) = request_screen_recording_permission() {
+                error!("Failed to open System Settings: {}", e);
             }
 
-            info!(
-                "✅ Core Audio backend selected - permission check will occur at recording start"
+            return Err(
+                "Core Audio requires Audio Capture permission. \
+                The permission dialog will appear when you start recording. \
+                If already denied, enable it in System Settings → Privacy & Security → Audio Capture, \
+                then restart the app.".to_string()
             );
         }
 
-        info!("Setting audio backend to: {:?}", backend_enum);
-        crate::audio::capture::set_current_backend(backend_enum);
-        Ok(())
+        info!(
+            "✅ Core Audio backend selected - permission check will occur at recording start"
+        );
     }
 
-    #[cfg(not(target_os = "macos"))]
-    {
-        if backend != "screencapturekit" {
-            return Err(format!(
-                "Backend {} not available on this platform",
-                backend
-            ));
-        }
-        Ok(())
-    }
+    info!("Setting audio backend to: {:?}", backend_enum);
+    crate::audio::capture::set_current_backend(backend_enum);
+    Ok(())
 }
 
 /// Get backend information (name and description)
@@ -585,35 +496,23 @@ pub struct BackendInfo {
 
 #[tauri::command]
 pub async fn get_audio_backend_info() -> Result<Vec<BackendInfo>, String> {
-    #[cfg(target_os = "macos")]
-    {
-        use crate::audio::capture::AudioCaptureBackend;
+    use crate::audio::capture::AudioCaptureBackend;
 
-        let backends = vec![
-            BackendInfo {
-                id: AudioCaptureBackend::ScreenCaptureKit.to_string(),
-                name: AudioCaptureBackend::ScreenCaptureKit.name().to_string(),
-                description: AudioCaptureBackend::ScreenCaptureKit
-                    .description()
-                    .to_string(),
-            },
-            BackendInfo {
-                id: AudioCaptureBackend::CoreAudio.to_string(),
-                name: AudioCaptureBackend::CoreAudio.name().to_string(),
-                description: AudioCaptureBackend::CoreAudio.description().to_string(),
-            },
-        ];
-        Ok(backends)
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    {
-        Ok(vec![BackendInfo {
-            id: "screencapturekit".to_string(),
-            name: "ScreenCaptureKit".to_string(),
-            description: "Default system audio capture".to_string(),
-        }])
-    }
+    let backends = vec![
+        BackendInfo {
+            id: AudioCaptureBackend::ScreenCaptureKit.to_string(),
+            name: AudioCaptureBackend::ScreenCaptureKit.name().to_string(),
+            description: AudioCaptureBackend::ScreenCaptureKit
+                .description()
+                .to_string(),
+        },
+        BackendInfo {
+            id: AudioCaptureBackend::CoreAudio.to_string(),
+            name: AudioCaptureBackend::CoreAudio.name().to_string(),
+            description: AudioCaptureBackend::CoreAudio.description().to_string(),
+        },
+    ];
+    Ok(backends)
 }
 
 #[cfg(test)]
@@ -788,13 +687,8 @@ mod device_preference_tests {
         normalize_device_preferences(&mut prefs, &[mic("USB Mic")]);
         assert_eq!(prefs.preferred_mic_device.as_deref(), Some("USB Mic"));
         assert_eq!(prefs.device_selection_version, [1, 0]);
-        let started =
-            prefs.start_device_selection(Some("USB Mic".into()), Some("missing (output)".into()), cfg!(target_os = "linux"));
-        if cfg!(target_os = "linux") {
-            assert!(started.is_err());
-        } else {
-            assert_eq!(started.unwrap(), (Some("USB Mic".into()), None));
-        }
+        let started = prefs.start_device_selection(Some("USB Mic".into()), Some("missing (output)".into()));
+        assert_eq!(started, (Some("USB Mic".into()), None));
         prefs.auto_save = false;
         let mut reloaded: RecordingPreferences =
             serde_json::from_value(serde_json::to_value(prefs).unwrap()).unwrap();
@@ -803,13 +697,8 @@ mod device_preference_tests {
             reloaded.preferred_system_device.as_deref(),
             Some("missing (output)")
         );
-        let started =
-            reloaded.start_device_selection(None, Some("missing (output)".into()), cfg!(target_os = "linux"));
-        if cfg!(target_os = "linux") {
-            assert!(started.is_err());
-        } else {
-            assert_eq!(started.unwrap(), (None, None));
-        }
+        let started = reloaded.start_device_selection(None, Some("missing (output)".into()));
+        assert_eq!(started, (None, None));
     }
 
     #[test]
@@ -824,10 +713,8 @@ mod device_preference_tests {
         assert_eq!(prefs.device_selection_version[0], 0);
         normalize_device_preferences(&mut prefs, &[]);
         assert_eq!(
-            prefs
-                .start_device_selection(Some("USB (input)".into()), None, cfg!(target_os = "linux"))
-                .is_err(),
-            cfg!(target_os = "linux")
+            prefs.start_device_selection(Some("USB (input)".into()), None),
+            (Some("USB (input)".into()), None)
         );
     }
 
@@ -860,48 +747,39 @@ mod device_preference_tests {
     fn unresolved_legacy_choice_survives_and_blocks_only_that_choice() {
         let mut prefs = RecordingPreferences::default();
         prefs.device_selection_version = [0; 2];
-        prefs.preferred_mic_device = Some("Old ALSA (input)".into());
-        let devices = vec![mic("pulse-source")];
+        prefs.preferred_mic_device = Some("Old Mic (input)".into());
+        let devices = vec![mic("Current Mic")];
         normalize_device_preferences(&mut prefs, &devices);
         assert_eq!(prefs.device_selection_version[0], 0);
         assert_eq!(
             prefs.preferred_mic_device.as_deref(),
-            Some("Old ALSA (input)")
+            Some("Old Mic (input)")
         );
         assert_eq!(
-            prefs
-                .start_device_selection(Some("Old ALSA (input)".into()), None, cfg!(target_os = "linux"))
-                .is_err(),
-            cfg!(target_os = "linux")
+            prefs.start_device_selection(Some("Old Mic (input)".into()), None),
+            (Some("Old Mic (input)".into()), None)
         );
-        assert!(prefs.start_device_selection(None, None, cfg!(target_os = "linux")).is_ok());
-        assert!(prefs
-            .start_device_selection(Some("pulse-source".into()), None, cfg!(target_os = "linux"))
-            .is_ok());
+        assert_eq!(prefs.start_device_selection(None, None), (None, None));
+        assert_eq!(
+            prefs.start_device_selection(Some("Current Mic".into()), None),
+            (Some("Current Mic".into()), None)
+        );
         prefs.preferred_mic_device = None;
         normalize_device_preferences(&mut prefs, &devices);
         assert_eq!(prefs.device_selection_version, [1; 2]);
     }
 
     #[tokio::test]
-    async fn unresolved_legacy_selection_falls_back_off_linux_and_keeps_saved_value() {
+    async fn unresolved_legacy_selection_falls_back_and_keeps_saved_value() {
         let mut prefs = RecordingPreferences::default();
         prefs.device_selection_version = [0; 2];
         prefs.preferred_mic_device = Some("AirPods (input)".into());
         prefs.preferred_system_device = Some("BlackHole (output)".into());
         normalize_device_preferences(&mut prefs, &[]);
         let started = resolve_start_devices(&prefs, Some("AirPods (input)".into()), None).await;
-        if cfg!(target_os = "linux") {
-            assert!(started.is_err());
-        } else {
-            assert_eq!(started.unwrap(), (Some("AirPods (input)".into()), None));
-        }
+        assert_eq!(started.unwrap(), (Some("AirPods (input)".into()), None));
         let started = resolve_start_devices(&prefs, None, Some("BlackHole (output)".into())).await;
-        if cfg!(target_os = "linux") {
-            assert!(started.is_err());
-        } else {
-            assert_eq!(started.unwrap(), (None, None));
-        }
+        assert_eq!(started.unwrap(), (None, None));
         assert_eq!(prefs.preferred_mic_device.as_deref(), Some("AirPods (input)"));
         assert_eq!(prefs.device_selection_version, [0; 2]);
         assert_eq!(prefs.preferred_system_device.as_deref(), Some("BlackHole (output)"));
@@ -911,7 +789,7 @@ mod device_preference_tests {
     }
 
     #[test]
-    fn unresolved_legacy_start_policy_per_platform() {
+    fn unresolved_legacy_start_policy() {
         let mut prefs = RecordingPreferences::default();
         prefs.device_selection_version = [0; 2];
         prefs.preferred_mic_device = Some("AirPods (input)".into());
@@ -920,21 +798,15 @@ mod device_preference_tests {
         let saved = || (Some("AirPods (input)".to_string()), Some("BlackHole (output)".to_string()));
 
         let (mic, system) = saved();
-        assert!(prefs.start_device_selection(mic, system, true).unwrap_err().contains("microphone"));
-        assert!(prefs.start_device_selection(None, saved().1, true).unwrap_err().contains("system-audio"));
-
-        let (mic, system) = saved();
         assert_eq!(
-            prefs.start_device_selection(mic, system, false).unwrap(),
+            prefs.start_device_selection(mic, system),
             (Some("AirPods (input)".into()), None)
         );
-        for linux in [true, false] {
-            assert_eq!(
-                prefs.start_device_selection(Some("New Mic".into()), Some("New Speaker".into()), linux).unwrap(),
-                (Some("New Mic".into()), Some("New Speaker".into()))
-            );
-            assert_eq!(prefs.start_device_selection(None, None, linux).unwrap(), (None, None));
-        }
+        assert_eq!(
+            prefs.start_device_selection(Some("New Mic".into()), Some("New Speaker".into())),
+            (Some("New Mic".into()), Some("New Speaker".into()))
+        );
+        assert_eq!(prefs.start_device_selection(None, None), (None, None));
 
         assert_eq!(prefs.device_selection_version, [0; 2]);
         normalize_device_preferences(&mut prefs, &[AudioDevice::new("BlackHole".into(), DeviceType::Output)]);

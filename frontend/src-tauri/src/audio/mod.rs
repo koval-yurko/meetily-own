@@ -47,7 +47,7 @@ pub mod import;
 pub use devices::{
     default_input_device, default_output_device, device_from_id, get_device_and_config, list_audio_devices,
     parse_audio_device, trigger_audio_permission,
-    AudioDevice, AudioTranscriptionEngine, DeviceControl, DeviceType,
+    AudioDevice, DeviceControl, DeviceType,
     LAST_AUDIO_CAPTURE,
 };
 

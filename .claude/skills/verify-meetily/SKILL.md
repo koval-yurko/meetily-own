@@ -16,7 +16,7 @@ Test every change in the dev build (`launch`) before it is merged or released. D
 ## Machine prerequisites (macOS, checked 2026-12-06 on arm64)
 
 - `cargo`/`rustc` from the Homebrew `rustup` keg. The script puts `/opt/homebrew/opt/rustup/bin` on PATH itself.
-- `cmake` (still needed by the `whisper-rs` build until Phase 5 removes it), Xcode command line tools, Node, `npx`. The script runs pnpm as `npx pnpm@11.22.0` (the `packageManager` pin in `frontend/package.json`) through a shim in `/tmp/meetily-verify/bin`. The dependency overrides are in `frontend/pnpm-workspace.yaml`.
+- Xcode command line tools, Node, `npx`. The script runs pnpm as `npx pnpm@11.22.0` (the `packageManager` pin in `frontend/package.json`) through a shim in `/tmp/meetily-verify/bin`. The dependency overrides are in `frontend/pnpm-workspace.yaml`.
 - The backend sidecar must be staged once: `scripts/stage-backend-dev.sh` (a placeholder that runs `python-backend/` with `uv run` and loads the repository `.env`). `launch` refuses to start without it.
 - Accessibility permission for the process that runs the agent (System Settings → Privacy & Security → Accessibility). Test: `osascript -e 'tell application "System Events" to count processes'` must not say "not allowed assistive access".
 - Screen Recording permission for `screencapture` (used by `shot`).
@@ -32,7 +32,7 @@ $C launch              # default timeout 1800 s; a cold Rust build takes 10-20 m
 `launch` does the following:
 1. If the installed release (`/Applications/Meetily-Own.app`) is running, it quits it first (like Cmd+Q, so it stops its sidecar): the installed app and the dev build share the data dir. `reset-data` does the same. It refuses to start if another `meetily-own` process (for example a dev build of another worktree) or port 3118 is in use.
 2. It starts `pnpm dev`, then requests `/`, `/settings`, `/meeting-details` and `/notes` until Next.js has compiled them.
-3. It runs `pnpm tauri dev` with `beforeDevCommand` disabled and the GPU feature from `scripts/auto-detect-gpu.js` (`coreml` on Apple Silicon).
+3. It runs `pnpm tauri dev` with `beforeDevCommand` disabled.
 
 All of these processes are in 1 process group of their own. The script records the group's pid in `/tmp/meetily-verify/state/launcher.pid`, and the live log goes to `/tmp/meetily-verify/state/app.log`.
 

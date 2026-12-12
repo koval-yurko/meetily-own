@@ -6,7 +6,6 @@ use tokio::task::JoinHandle;
 use anyhow::Result;
 use log::{debug, info, warn, error};
 
-#[cfg(target_os = "macos")]
 use cidre::{core_audio as ca, os};
 
 use super::devices::{AudioDevice, list_audio_devices};
@@ -84,14 +83,12 @@ impl MonitoredDevice {
 //---------- Core Audio callback-driven device detection (macOS)----------
 
 /// Callback data shared between the Core Audio listener and the monitor loop.
-#[cfg(target_os = "macos")]
 struct ListenerCallbackData {
     /// Wakes the monitor loop for immediate device check
     notify: Arc<tokio::sync::Notify>,
 }
 
 /// RAII guard that unregisters the Core Audio property listener on drop.
-#[cfg(target_os = "macos")]
 struct DeviceChangeListenerGuard {
     data_ptr: *mut ListenerCallbackData,
 }
@@ -99,10 +96,8 @@ struct DeviceChangeListenerGuard {
 // SAFETY: data_ptr points to a Box<ListenerCallbackData> whose fields are Send + Sync.
 // The pointer is created in register_device_change_listeners() and only
 // used for cleanup in Drop — always on the same tokio task.
-#[cfg(target_os = "macos")]
 unsafe impl Send for DeviceChangeListenerGuard {}
 
-#[cfg(target_os = "macos")]
 impl Drop for DeviceChangeListenerGuard {
     fn drop(&mut self) {
         let ptr = self.data_ptr as *mut ();
@@ -124,7 +119,6 @@ impl Drop for DeviceChangeListenerGuard {
 }
 
 /// Core Audio callback: hardware device list changed (add/remove).
-#[cfg(target_os = "macos")]
 extern "C-unwind" fn device_list_changed_callback(
     _obj_id: ca::Obj,
     _number_addresses: u32,
@@ -139,7 +133,6 @@ extern "C-unwind" fn device_list_changed_callback(
 
 /// Register the Core Audio property listener for device list changes.
 /// Returns an RAII guard that unregisters the listener on drop.
-#[cfg(target_os = "macos")]
 fn register_device_change_listeners(
     notify: Arc<tokio::sync::Notify>,
 ) -> Option<DeviceChangeListenerGuard> {
@@ -204,14 +197,7 @@ impl AudioDeviceMonitor {
     /// poll cycle.
     pub fn notify_mic_swapped(&self, new_mic_name: String, new_system_name: Option<String>) {
         if let Ok(mut mailbox) = self.device_update_mailbox.lock() {
-            #[cfg(not(target_os = "linux"))]
             { *mailbox = Some((new_mic_name, new_system_name)); }
-            #[cfg(target_os = "linux")]
-            {
-                let pending = mailbox.get_or_insert_with(|| (String::new(), None));
-                if !new_mic_name.is_empty() { pending.0 = new_mic_name; }
-                if new_system_name.is_some() { pending.1 = new_system_name; }
-            }
         }
     }
 
@@ -287,7 +273,6 @@ impl AudioDeviceMonitor {
         let mut last_device_list = Vec::new();
         let check_interval = Duration::from_secs(2); // Poll every 2 seconds
 
-        #[cfg(target_os = "macos")]
         let _listener_guard = register_device_change_listeners(device_change_notify.clone());
 
         loop {
@@ -323,22 +308,9 @@ impl AudioDeviceMonitor {
             // consecutive_missing.
             if let Ok(mut mailbox) = device_update_mailbox.lock() {
                 if let Some((new_mic_name, new_system_name)) = mailbox.take() {
-                    #[cfg(target_os = "linux")]
-                    {
-                        if !new_mic_name.is_empty() && !monitored_devices.iter().any(|d| d.device_type == DeviceMonitorType::Microphone) {
-                            monitored_devices.push(MonitoredDevice::new(new_mic_name.clone(), DeviceMonitorType::Microphone));
-                        }
-                        if let Some(name) = &new_system_name {
-                            if !monitored_devices.iter().any(|d| d.device_type == DeviceMonitorType::SystemAudio) {
-                                monitored_devices.push(MonitoredDevice::new(name.clone(), DeviceMonitorType::SystemAudio));
-                            }
-                        }
-                    }
                     for dev in &mut monitored_devices {
                         match dev.device_type {
                             DeviceMonitorType::Microphone => {
-                                #[cfg(target_os = "linux")]
-                                if new_mic_name.is_empty() { continue; }
                                 info!("[DEVICE_MONITOR] Updated tracked mic: '{}' → '{}' (hot-swap)", dev.name, new_mic_name);
                                 *dev = MonitoredDevice::new(new_mic_name.clone(), dev.device_type.clone());
                             }
@@ -364,13 +336,7 @@ impl AudioDeviceMonitor {
             // Check each monitored device
             for monitored in &mut monitored_devices {
                 let device_found = current_devices.iter().any(|d| {
-                    #[cfg(target_os = "linux")]
-                    { d.name == monitored.name && d.device_type == match monitored.device_type {
-                        DeviceMonitorType::Microphone => super::devices::DeviceType::Input,
-                        DeviceMonitorType::SystemAudio => super::devices::DeviceType::Output,
-                    } }
-                    #[cfg(not(target_os = "linux"))]
-                    { d.name == monitored.name }
+                    d.name == monitored.name
                 });
 
                 if device_found {

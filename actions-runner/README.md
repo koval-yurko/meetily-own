@@ -24,8 +24,9 @@ Do these steps in order, once, in the main checkout `/Users/koval/dev/test/meeti
 
 **Before you start**
 
-- Xcode Command Line Tools (`xcode-select -p` prints a path), and `cmake` (`brew install cmake`).
-  The build compiles `llama-helper` and whisper.cpp.
+- Xcode Command Line Tools (`xcode-select -p` prints a path). The build does not need `cmake`
+  any more: it compiles no `llama-helper` and no whisper.cpp. The build installs `uv` with
+  Homebrew when it is missing.
 - `jq` is installed (`/usr/bin/jq` ships with macOS 15+, or `brew install jq`).
 - You are logged in to macOS as your normal user. A LaunchAgent runs only in a logged-in session.
 - The "Developer ID Application" certificate and its private key are in your login keychain, and
@@ -141,7 +142,6 @@ The updater signature uses the `TAURI_SIGNING_PRIVATE_KEY` secrets, as on GitHub
 | "Build with Tauri" fails with `errSecInternalComponent` | `codesign` cannot use the key: it needs a dialog, or the runner runs in a separate security session | `security set-key-partition-list -S apple-tool:,apple:,codesign: -s ~/Library/Keychains/login.keychain-db`; keep `SessionCreate` out of the plist |
 | DMG step fails after about 2 minutes; local `bundle_dmg.sh` shows `AppleEvent timed out (-1712)` | No Automation permission to control Finder (dialog not answered) | System Settings > Privacy & Security > Automation: allow Finder for the runner entry, or watch the next run and click Allow |
 | "install Rust" fails: `rustc: command not found`, and rustup says "self-update is disabled" (the Homebrew rustup) | `runner/cargo/bin/rustup` was deleted; `swatinem/rust-cache` with `cache-bin: true` removes it after a job | `actions-runner/register.sh` (reinstalls it); keep `cache-bin` off for the self-hosted runner in `build.yml` |
-| Build fails with `cmake` not found | No cmake on `.path` | `brew install cmake` |
 
 ## Operate
 

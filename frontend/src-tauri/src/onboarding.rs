@@ -11,16 +11,8 @@ pub struct OnboardingStatus {
     pub version: String,
     pub completed: bool,
     pub current_step: u8,
-    #[serde(default)]
-    pub model_status: ModelStatus,
+    // Status files of older versions also have "model_status"; serde ignores it (the app downloads no model).
     pub last_updated: String,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone, Default)]
-pub struct ModelStatus {
-    // Kept so status files of older versions still load; the app downloads no model (Phase 4).
-    #[serde(default)]
-    pub parakeet: String,
 }
 
 impl Default for OnboardingStatus {
@@ -29,7 +21,6 @@ impl Default for OnboardingStatus {
             version: "1.0".to_string(),
             completed: false,
             current_step: 1,
-            model_status: ModelStatus::default(),
             last_updated: chrono::Utc::now().to_rfc3339(),
         }
     }
@@ -206,13 +197,13 @@ mod tests {
         )
         .expect("old onboarding status should remain compatible");
 
-        assert_eq!(status.model_status.parakeet, "downloaded"); // old files with summary fields still load
+        assert_eq!((status.completed, status.current_step), (true, 4));
 
         // The frontend of Phase 4 sends no model_status.
         let status: OnboardingStatus = serde_json::from_str(
             r#"{"version": "1.0", "completed": false, "current_step": 4, "last_updated": "2026-12-12T00:00:00Z"}"#,
         )
         .unwrap();
-        assert_eq!((status.current_step, status.model_status.parakeet.as_str()), (4, ""));
+        assert_eq!(status.current_step, 4);
     }
 }

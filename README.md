@@ -22,7 +22,7 @@ To build from source, see [Building](docs/BUILDING.md).
 
 ## Key Features in Action
 
-> This section shows the features from the original Meetily. Some of them change during the refactor: local Whisper and Parakeet models and GPU acceleration are removed.
+> This section shows the features from the original Meetily. Some of them changed in the refactor: local Whisper and Parakeet models and GPU acceleration are removed.
 
 
 ### 🎯 Local Transcription
@@ -78,16 +78,6 @@ Capture microphone and system audio simultaneously with intelligent ducking and 
 <p align="center">
     <img src="docs/audio.png" width="650" style="border-radius: 10px;" alt="Device selection" />
 </p>
-
-### ⚡ GPU Acceleration
-
-Acceleration depends on the platform and build you use:
-
-- **macOS packages:** Metal and CoreML are enabled automatically.
-- **Windows packages:** Whisper is built with Vulkan support.
-- **Linux:** Build from source with the acceleration configuration appropriate for your system.
-
-CUDA is available through an appropriately configured NVIDIA source build; the standard Windows installer does not select it automatically.
 
 ## License
 

@@ -41,7 +41,6 @@ This document provides a quick overview of all available CI/CD workflows in this
 
 **Use When:**
 - macOS-specific development
-- Testing Metal GPU acceleration
 - Verifying macOS-specific features
 
 **Outputs:**
@@ -265,4 +264,3 @@ For issues with workflows:
 1. Check workflow logs in Actions tab
 2. Review this documentation
 3. Check `README_DEVTEST.md` for devtest-specific help
-4. Check `ACCELERATION_GUIDE.md` for GPU acceleration on macOS

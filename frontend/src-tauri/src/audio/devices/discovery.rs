@@ -8,40 +8,12 @@ use super::platform;
 /// List all available audio devices on the system
 pub async fn list_audio_devices() -> Result<Vec<AudioDevice>> {
     info!("🎙️ list_audio_devices: start");
-    #[cfg(not(target_os = "linux"))]
     let host = cpal::default_host();
 
-    // Platform-specific device enumeration
-    #[allow(unused_mut)]
-    let mut devices = {
-        #[cfg(target_os = "windows")]
-        {
-            platform::configure_windows_audio(&host)?
-        }
-
-        #[cfg(target_os = "linux")]
-        {
-            info!("🎙️ list_audio_devices: calling configure_linux_audio");
-            let result = linux_device_query(|| platform::configure_linux_audio(&cpal::default_host())).await?;
-            info!("🎙️ list_audio_devices: configure_linux_audio returned {} device(s)", result.len());
-            result
-        }
-
-        #[cfg(target_os = "macos")]
-        {
-            platform::configure_macos_audio(&host)?
-        }
-    };
+    let mut devices = platform::configure_macos_audio(&host)?;
     info!("🎙️ list_audio_devices: platform enumeration done, {} device(s) so far", devices.len());
 
     // Add any additional devices from the default host.
-    //
-    // On Linux this is intentionally disabled: configure_linux_audio() already
-    // provides every useful device (PulseAudio/PipeWire sources and sinks, or a
-    // filtered ALSA fallback). This block would otherwise re-inject all raw ALSA
-    // PCM names as Output devices, polluting the "System Audio" picker with
-    // entries like hdmi:, front:, sysdefault:, etc.
-    #[cfg(not(target_os = "linux"))]
     {
         use super::configuration::DeviceType;
 
@@ -66,18 +38,7 @@ pub fn trigger_audio_permission() -> Result<bool> {
 
     let host = cpal::default_host();
 
-    // Serialize only the alsa-lib calls that touch the global config cache
-    // (device/config lookup, PCM open via build_input_stream): see
-    // ALSA_GLOBAL_LOCK doc comment in devices/platform/linux.rs. play()/sleep/
-    // drop() below operate on an already-open handle and don't need the lock —
-    // holding it that long would needlessly block every other Linux audio
-    // caller (device_monitor's poll, a stream starting elsewhere) for the
-    // ~500ms this function sleeps.
     let stream = {
-        #[cfg(target_os = "linux")]
-        let _guard = platform::linux::ALSA_GLOBAL_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
 
         let device = match host.default_input_device() {
             Some(d) => d,
@@ -197,28 +158,3 @@ pub async fn verify_microphone_access() -> anyhow::Result<()> {
     .map_err(|e| anyhow::anyhow!("Microphone verification task failed: {}", e))?
 }
 
-#[cfg(target_os = "linux")]
-pub(crate) async fn linux_device_query<T: Send + 'static>(
-    query: impl FnOnce() -> Result<T> + Send + 'static,
-) -> Result<T> {
-    tokio::task::spawn_blocking(query).await
-        .map_err(|e| anyhow::anyhow!("Audio device query worker failed: {}", e))?
-}
-
-#[cfg(all(test, target_os = "linux"))]
-mod linux_query_tests {
-    use super::*;
-
-    #[tokio::test(flavor = "current_thread")]
-    async fn waiting_query_leaves_the_runtime_free_and_preserves_errors() {
-        let (release, wait) = std::sync::mpsc::channel();
-        let query = tokio::spawn(linux_device_query(move || {
-            wait.recv_timeout(std::time::Duration::from_secs(1))?;
-            Err::<(), _>(anyhow::anyhow!("server unavailable"))
-        }));
-        tokio::task::yield_now().await;
-        assert!(!query.is_finished(), "a synchronous query blocked the runtime");
-        release.send(()).unwrap();
-        assert_eq!(query.await.unwrap().unwrap_err().to_string(), "server unavailable");
-    }
-}
