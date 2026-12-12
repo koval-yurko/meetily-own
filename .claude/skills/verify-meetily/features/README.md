@@ -4,7 +4,7 @@ This map is the source for verifying Meetily's user-facing behavior. Read this i
 
 ## Baseline preconditions
 
-- Launch the dev build with `control-meetily launch` from the repo root. Require `ready:` and an all-`ok` `control-meetily doctor`. To test a published release instead, use `install-release` and `open-installed` ([release-update.md](./release-update.md)).
+- Launch the dev build with `control-meetily launch` from the repo root. Require `ready:` and an all-`ok` `control-meetily doctor`. Test changes here first. Use a published release (`install-release`, `open-installed`) only for what the dev build cannot show ([release-update.md](./release-update.md)).
 - A first-run baseline is `control-meetily reset-data` before `launch`. It moves the data dir aside and never deletes it.
 - No models are installed on this machine, by decision. Since Phase 4, onboarding downloads nothing: step 3 is the LLM form, step 4 the STT form. Transcription needs an STT gateway: the real one from `.env`, or the fake one (see SKILL.md, "Download no models").
 - Recording also needs Microphone and System Audio permission for the dev binary `target/debug/meetily`.
@@ -39,4 +39,4 @@ Each feature file has an H1 title, 1 paragraph, then exactly these H2 sections: 
 | Settings | [settings.md](./settings.md) | Blocked: needs onboarding completed |
 | Install a release and update it | [release-update.md](./release-update.md) | `release-install`, `release-sidecar`, `release-permissions`, `release-sidecar-stop` proven 2026-12-11 with v0.6.13 |
 
-"Import Audio" (sidebar upload icon, beta flag `importAndRetranscribe`, default on) was proven 2026-12-12: "Select Audio File" opens the native macOS panel; drive it with Cmd+Shift+G, type the path, Return twice (see recording.md). The Rust validation refuses an M4A made by `say`; convert it to MP3 with ffmpeg first. The tray menu and the Notes page (`/notes`) are not mapped either.
+"Import Audio" (sidebar upload icon, beta flag `importAndRetranscribe`, default on) was proven 2026-12-12: "Select Audio File" opens the native macOS panel; drive it with Cmd+Shift+G, type the path, Return twice (see recording.md). The validation uses ffmpeg, so an M4A made by `say --file-format=m4af` imports as it is. The tray menu and the Notes page (`/notes`) are not mapped either.
