@@ -1,4 +1,5 @@
 import React, { useContext, useState, useEffect } from 'react';
+import { getVersion } from '@tauri-apps/api/app';
 import { Switch } from '@/components/ui/switch';
 import { Button } from '@/components/ui/button';
 import { Info, Loader2, Copy, Check } from 'lucide-react';
@@ -16,6 +17,12 @@ export default function AnalyticsConsentSwitch() {
   const [showModal, setShowModal] = useState(false);
   const [userId, setUserId] = useState<string>('');
   const [isCopied, setIsCopied] = useState(false);
+  // Builds without a PostHog key send nothing, so offering the switch would mislead.
+  const [isAvailable, setIsAvailable] = useState(false);
+
+  useEffect(() => {
+    invoke<boolean>('analytics_available').then(setIsAvailable).catch(() => setIsAvailable(false));
+  }, []);
 
   // Note: Store loading is handled by AnalyticsProvider to avoid race conditions
 
@@ -94,7 +101,7 @@ export default function AnalyticsConsentSwitch() {
 
         // Identify user with enhanced properties immediately after init
         await Analytics.identify(userId, {
-          app_version: '0.5.0',
+          app_version: await getVersion(),
           platform: 'tauri',
           first_seen: new Date().toISOString(),
           os: navigator.platform,
@@ -147,11 +154,13 @@ export default function AnalyticsConsentSwitch() {
 
   const handlePrivacyPolicyClick = async () => {
     try {
-      await invoke('open_external_url', { url: 'https://github.com/Zackriya-Solutions/meeting-minutes/blob/main/PRIVACY_POLICY.md' });
+      await invoke('open_external_url', { url: 'https://github.com/koval-yurko/meetily-own/blob/master/PRIVACY_POLICY.md' });
     } catch (error) {
       console.error('Failed to open privacy policy link:', error);
     }
   };
+
+  if (!isAvailable) return null;
 
   return (
     <>
@@ -224,7 +233,7 @@ export default function AnalyticsConsentSwitch() {
           <Info className="w-4 h-4 text-blue-600 mt-0.5 flex-shrink-0" />
           <div className="text-xs text-blue-700">
             <p className="mb-1">
-              Your meetings, transcripts, and recordings remain completely private and local.
+              Analytics never includes your recordings, transcripts, summaries or meeting titles.
             </p>
             <button
               onClick={handlePrivacyPolicyClick}

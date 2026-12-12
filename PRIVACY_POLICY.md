@@ -1,131 +1,62 @@
-# Meetily Privacy Policy
+# Meetily-Own Privacy Policy
 
-*Last updated: [Current Date]*
+*Last updated: 2026-12-13*
 
-## Our Privacy-First Commitment
+Meetily-Own is a macOS meeting recorder. It is a fork of the open-source Meetily app. The app runs no AI models on your Mac. It sends audio and text to 2 external services that you configure. This policy tells you what leaves your Mac, where it goes, and what stays on your Mac.
 
-Meetily is built on the principle that your meeting data should remain private and under your control. This privacy policy explains how we handle data in our open-source meeting assistant.
+## What stays on your Mac
 
-## Data Processing Philosophy
+- **Recordings**: the app saves the mixed audio of each meeting to your recordings folder (default `~/Movies/meetily-own-recordings`).
+- **Meetings, transcripts and summaries**: the app keeps them in a local SQLite database in its application data folder.
+- **API keys**: the app keeps the STT and LLM API keys in the macOS Keychain. It does not write them to the database or to log files.
 
-### Local-First Processing
-- **Meeting transcription**: Processed entirely on your device using local Whisper models
-- **Audio recordings**: Never transmitted to external servers
-- **Meeting content**: Remains on your infrastructure
-- **AI summaries**: Generated locally or through your chosen LLM provider
+You can delete a meeting in the app. You can also delete the recordings folder and the application data folder at any time.
 
-Official builds may fetch seasonal assets from meetily.ai.
+## What leaves your Mac
 
-### Your Data Ownership
-- You own all meeting data, transcripts, and recordings
-- Data is stored locally on your device
-- No vendor lock-in - export your data anytime
-- Complete control over data retention and deletion
+### Speech-to-text (STT) service
 
-## Usage Analytics
+- **When**: during a live recording, and when you import an audio file or re-transcribe a meeting.
+- **What**: the meeting audio. During a live recording, the app sends only the speech parts that its voice detection selects.
+- **Where**: the STT gateway URL that you enter in Settings > Transcription. The service returns the transcript text.
+- **Rules**: the privacy policy of the operator of that service applies.
 
-### What We Collect
-Usage analytics is optional and off by default. When you choose to enable it, Meetily collects minimal, anonymized usage data:
+### LLM service
 
-**Application Usage:**
-- Feature usage patterns (which tools you use most)
-- Session duration and frequency
-- Performance metrics (transcription success rates, error frequencies)
-- UI interaction patterns (button clicks, navigation flows)
+- **When**: when you generate or regenerate a summary.
+- **What**: the meeting transcript, your summary template and any custom prompt.
+- **Where**: the OpenAI-compatible LLM endpoint that you enter in Settings > Summary. The service returns the summary text.
+- **Rules**: the privacy policy of the operator of that service applies.
 
-**Technical Metrics:**
-- Application version and platform information
-- Error logs and crash reports (anonymized)
-- Performance benchmarks (processing times, resource usage)
+### Usage analytics (optional, off by default)
 
-### What We DON'T Collect
-We never collect:
-- ❌ Meeting content, transcripts, or recordings
-- ❌ Personal information or identifiable data
-- ❌ File names, meeting titles, or metadata
-- ❌ Audio data or voice patterns
-- ❌ Participant names or contact information
-- ❌ LLM conversations or AI-generated content
+Analytics works only when both of these are true:
 
-### Why We Collect This Data
-When enabled, analytics helps us with:
-- **Product Quality**: Identifying and fixing bugs that impact user experience
-- **Performance Optimization**: Understanding resource usage and system bottlenecks
-- **Security**: Detecting potential security issues and vulnerabilities
-- **Feature Development**: Making data-driven decisions about new features
-- **Open Source Sustainability**: Ensuring the project meets user needs effectively
+1. The build contains the PostHog project key of the Meetily-Own maintainer. Builds without this key do not show the analytics switch and send nothing.
+2. You turn on **Usage Analytics** in Settings. Analytics is off until you do.
 
-### Analytics Implementation
-- **Provider**: PostHog (privacy-focused analytics platform)
-- **Default**: Off by default; analytics starts only after you enable it in settings
-- **Anonymization**: All data linked to generated user IDs only - no personal identification
-- **Data retention**: 12 months maximum, then automatically deleted
-- **Encryption**: All data encrypted in transit using industry-standard protocols
-- **Location**: Data processed in accordance with PostHog's privacy policy
-- **Access Control**: Strictly limited to core development team members
+When analytics is on, the app sends usage events to the PostHog project of the Meetily-Own maintainer:
 
-## Third-Party Services
+- A random user ID and session ID that the app makes on your Mac
+- App version, platform, macOS version and CPU architecture
+- Feature use, for example recording started or stopped, summary generated, settings changed
+- Counts and durations, for example meeting duration and transcript word count
+- Random meeting IDs, model provider and model names, and error messages
 
-### LLM Providers (Optional)
-If you choose to use external LLM providers:
-- **Anthropic Claude**: Subject to Anthropic's privacy policy
-- **Groq**: Subject to Groq's privacy policy
-- **Local Ollama**: Processed entirely on your device
+The app never sends meeting audio, transcript text, summary text, meeting titles, file names or participant names to analytics. You can turn analytics off at any time in Settings.
 
-### Analytics Service (Optional)
-- **PostHog**: Used for usage analytics when enabled
-- **Data**: Only anonymized usage patterns, no meeting content
-- **Control**: Completely optional, off by default, and user-controlled
+### App updates
 
+The app checks [the GitHub releases of Meetily-Own](https://github.com/koval-yurko/meetily-own/releases) for updates. GitHub receives the request and your IP address.
 
+### Seasonal icon
 
-## Your Privacy Rights
+A build with a configured doodle URL may fetch seasonal icons from that URL. Builds without it make no such request.
 
-### Data Control
-- **Access**: View all data stored locally on your device
-- **Export**: Export your data in standard formats
-- **Delete**: Remove all data from your device
+## Changes to this policy
 
+Changes to this policy appear in this file in the [Meetily-Own repository](https://github.com/koval-yurko/meetily-own) and in the release notes.
 
-### Analytics Transparency
-- **Open source**: Full analytics implementation available for review in our source code
-- **Opt-in**: New and existing installs have analytics disabled until you turn it on
-- **Questions**: Contact us for any analytics-related concerns
+## Contact
 
-## Data Security
-
-### Local Security
-- Data encrypted at rest using your device's security features
-- No transmission of sensitive meeting data
-- Standard file system permissions protect your data
-
-### Open Source Transparency
-- Full source code available for security review
-- Community-audited privacy implementations
-- No hidden data collection or tracking
-
-## Changes to This Policy
-
-We will notify users of any material changes to this privacy policy through:
-- Updates to this document in our GitHub repository
-- Release notes for application updates
-- In-app notifications for significant privacy changes
-
-## Contact Us
-
-For privacy-related questions or concerns:
-- **GitHub Issues**: [Create an issue](https://github.com/Zackriya-Solutions/meeting-minutes/issues)
-- **Email**: [Contact form](https://www.zackriya.com/service-interest-form/)
-- **Community**: [Discord](https://discord.gg/crRymMQBFH)
-
-## Open Source Commitment
-
-As an open-source project under MIT license, you can:
-- Review our complete privacy implementation
-- Modify data handling to meet your requirements
-- Deploy entirely on your own infrastructure
-- Contribute to privacy improvements
-
----
-
-*This privacy policy applies to Meetily v0.0.5 and later versions. For enterprise deployments, additional privacy controls may be available.*
+For privacy questions, [create an issue](https://github.com/koval-yurko/meetily-own/issues).
