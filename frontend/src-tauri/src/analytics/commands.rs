@@ -6,11 +6,30 @@ use crate::analytics::{AnalyticsClient, AnalyticsConfig};
 // Global analytics client
 static ANALYTICS_CLIENT: std::sync::Mutex<Option<Arc<AnalyticsClient>>> = std::sync::Mutex::new(None);
 
+/// The owner's PostHog project key comes from the build environment; without it nothing is sent.
+fn posthog_api_key() -> Option<&'static str> {
+    non_empty(option_env!("POSTHOG_API_KEY"))
+}
+
+fn non_empty(value: Option<&'static str>) -> Option<&'static str> {
+    value.filter(|v| !v.is_empty())
+}
+
+/// Lets the UI hide the analytics consent switch in builds without a PostHog key.
+#[command]
+pub fn analytics_available() -> bool {
+    posthog_api_key().is_some()
+}
+
 #[command]
 pub async fn init_analytics() -> Result<(), String> {
+    let Some(api_key) = posthog_api_key() else {
+        log::info!("Analytics disabled: this build has no POSTHOG_API_KEY");
+        return Ok(());
+    };
     let config = AnalyticsConfig {
-        api_key: "phc_ohznXPkRSJYWmrfez9mYxtXv5U5Nekq3iiUts87dJfcr".to_string(),
-        host: Some("https://us.i.posthog.com".to_string()),
+        api_key: api_key.to_string(),
+        host: Some(non_empty(option_env!("POSTHOG_HOST")).unwrap_or("https://us.i.posthog.com").to_string()),
         enabled: true,
     };
     
@@ -353,5 +372,17 @@ pub async fn is_analytics_session_active() -> bool {
         client.is_session_active().await
     } else {
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::non_empty;
+
+    #[test]
+    fn empty_build_values_count_as_missing() {
+        assert_eq!(non_empty(None), None);
+        assert_eq!(non_empty(Some("")), None);
+        assert_eq!(non_empty(Some("phc_test")), Some("phc_test"));
     }
 }

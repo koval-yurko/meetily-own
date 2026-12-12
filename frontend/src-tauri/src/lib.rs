@@ -540,6 +540,7 @@ pub fn run() {
             read_audio_file,
             doodle::doodle_sync,
             analytics::commands::init_analytics,
+            analytics::commands::analytics_available,
             analytics::commands::disable_analytics,
             analytics::commands::track_event,
             analytics::commands::identify_user,

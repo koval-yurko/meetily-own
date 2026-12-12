@@ -128,6 +128,10 @@ impl BackendSidecar {
         let mut healthy = false;
         loop {
             if let Some(status) = self.exit_status().await {
+                if status.success() {
+                    log::info!("Backend sidecar exited cleanly");
+                    return Ok(());
+                }
                 return Err(format!("exited with {}", status));
             }
             if !healthy {

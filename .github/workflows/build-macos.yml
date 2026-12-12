@@ -30,6 +30,9 @@ concurrency:
 env:
   RUST_BACKTRACE: 1
   CARGO_TERM_COLOR: always
+  # Read at compile time by analytics/commands.rs; empty means analytics stays off.
+  POSTHOG_API_KEY: ${{ secrets.POSTHOG_API_KEY }}
+  POSTHOG_HOST: ${{ secrets.POSTHOG_HOST }}  # empty = https://us.i.posthog.com
 
 jobs:
   build-macos:
