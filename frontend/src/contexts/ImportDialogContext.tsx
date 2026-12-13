@@ -1,8 +1,9 @@
 'use client';
 
-import { createContext, useContext, useCallback, ReactNode } from 'react';
-import { useConfig } from './ConfigContext';
-import { toast } from 'sonner';
+import { createContext, useContext, ReactNode } from 'react';
+
+/** Import and a recording share the STT service and the meeting list: 1 at a time. */
+export const IMPORT_BLOCKED_WHILE_RECORDING = 'Stop the recording to import an audio file.';
 
 interface ImportDialogContextType {
   openImportDialog: (filePath?: string | null) => void;
@@ -22,22 +23,8 @@ interface ImportDialogProviderProps {
 }
 
 export function ImportDialogProvider({ children, onOpen }: ImportDialogProviderProps) {
-  const { betaFeatures } = useConfig();
-
-  const openImportDialog = useCallback((filePath?: string | null) => {
-    // Gate: Check beta feature flag before opening dialog
-    if (!betaFeatures.importAndRetranscribe) {
-      toast.error('Beta feature disabled', {
-        description: 'Enable "Import Audio & Retranscribe" in Settings > Beta to use this feature.'
-      });
-      return;
-    }
-
-    onOpen(filePath);
-  }, [onOpen, betaFeatures]);
-
   return (
-    <ImportDialogContext.Provider value={{ openImportDialog }}>
+    <ImportDialogContext.Provider value={{ openImportDialog: onOpen }}>
       {children}
     </ImportDialogContext.Provider>
   );

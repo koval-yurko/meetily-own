@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { RefreshCw, Globe, Loader2, AlertCircle, X } from 'lucide-react';
+import { RefreshCw, Globe, Loader2, AlertCircle, AlertTriangle, X } from 'lucide-react';
 import {
   Dialog,
   DialogContent,
@@ -29,6 +29,9 @@ import {
 
 /** The language of Settings → Transcription (the request then sends no language). */
 const SETTINGS_LANGUAGE = 'settings';
+
+export const REPLACE_WARNING =
+  'This replaces the current transcript of this meeting. The summary stays as it is: generate it again after.';
 
 interface RetranscribeDialogProps {
   open: boolean;
@@ -207,6 +210,10 @@ export function RetranscribeDialog({
               <p className="text-xs text-muted-foreground">
                 Select a specific language to improve accuracy, or use auto-detect
               </p>
+              <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 flex gap-2">
+                <AlertTriangle className="h-4 w-4 text-amber-600 flex-shrink-0 mt-0.5" />
+                <p className="text-sm text-amber-800">{REPLACE_WARNING}</p>
+              </div>
             </div>
           )}
 
@@ -249,7 +256,7 @@ export function RetranscribeDialog({
                 disabled={!meetingFolderPath}
               >
                 <RefreshCw className="h-4 w-4 mr-2" />
-                Start Retranscription
+                Replace Transcript
               </Button>
             </>
           )}

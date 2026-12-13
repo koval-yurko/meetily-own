@@ -6,7 +6,6 @@ import { ButtonGroup } from '@/components/ui/button-group';
 import { Copy, FolderOpen, RefreshCw } from 'lucide-react';
 import Analytics from '@/lib/analytics';
 import { RetranscribeDialog } from './RetranscribeDialog';
-import { useConfig } from '@/contexts/ConfigContext';
 import { useRouter, useSearchParams } from 'next/navigation';
 
 
@@ -28,13 +27,11 @@ export function TranscriptButtonGroup({
   meetingFolderPath,
   onRefetchTranscripts,
 }: TranscriptButtonGroupProps) {
-  const { betaFeatures } = useConfig();
   // `retranscribe=1`: the live transcript of this recording failed; the stop flow offers the batch API.
   const searchParams = useSearchParams();
   const offeredInUrl = searchParams?.get('retranscribe') === '1';
-  const [offered] = useState(offeredInUrl); // kept after the parameter is removed below
-  const [showRetranscribeDialog, setShowRetranscribeDialog] = useState(offered);
-  const canRetranscribe = (betaFeatures.importAndRetranscribe || offered) && meetingId && meetingFolderPath;
+  const [showRetranscribeDialog, setShowRetranscribeDialog] = useState(offeredInUrl); // stays open after the parameter is removed below
+  const canRetranscribe = meetingId && meetingFolderPath;
   const router = useRouter();
   // Offer once: drop the parameter, so a reload or a later visit does not open the dialog again.
   useEffect(() => {
