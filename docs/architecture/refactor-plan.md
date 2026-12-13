@@ -1,14 +1,14 @@
 # Refactor plan: move Meetily logic to a Python sidecar
 
-Status: proposal. No application code changed.
-Date: 2026-12-06.
+Status: done (2026-12-13). All phases are released; see [Final test (v0.6.20) and close-out](#final-test-v0620-and-close-out).
+Date: 2026-12-06 (plan), 2026-12-13 (close-out).
 Related: [System Design](system-design.md) (what the target is), [research report](../research/python-backend-sidecar.md) (why, options, risks).
 
 This document lists the phases and steps of the refactor in order. The System Design describes the target. This plan describes how to get there.
 
 **Decision (2026-12-06):** no local models. Transcription uses an external speech-to-text (STT) service: streaming over WebSocket for the live transcript, and an OpenAI-compatible batch API for import and re-transcription. Summaries use an external LLM (the request's "TTS" meant this summary model, as the user confirmed; no text-to-speech is planned). Whisper, Parakeet, the built-in summary model and `llama-helper` are removed. Details: [System Design section 9](system-design.md#9-external-stt-and-llm-no-local-models). Interface specification: [Model interfaces](model-interfaces.md).
 
-**Decisions (2026-12-06):** the app is built and tested for **macOS only** (Apple Silicon). The fork **does not take changes from upstream Meetily** any more; it is a full refactor. The app is signed with the owner's **Developer ID Application** certificate and notarized (changed 2026-12-10; the first plan was a self-signed certificate).
+**Decisions (2026-12-06):** the app is built and tested for **macOS only** (Apple Silicon). The fork **does not take changes from upstream Meetily** any more; it is a full refactor. The app is signed with the owner's **Developer ID Application** certificate (changed 2026-12-10; the first plan was a self-signed certificate). Notarization is optional and off (decided 2026-12-11, confirmed 2026-12-13; see [the close-out](#notarization-decision)).
 
 ---
 
@@ -34,6 +34,7 @@ This document lists the phases and steps of the refactor in order. The System De
 | [4](#phase-4-transcription) | Transcription through an external STT service; Rust streams speech chunks to Python | `whisper_engine/`, `parakeet_engine/`, transcription providers, model downloads | 2–3 weeks |
 | [5](#phase-5-cleanup) | Delete dead code, update the docs | Old and unused modules | 1 week |
 | [6](#phase-6-rust-does-native-work-only) | First launch and legacy import in Python; delete `backend/` | `database/`, `sqlx`, the profile commands | 2–3 days |
+| [Close-out](#final-test-v0620-and-close-out) | Final test, upstream leftovers (Phase 7), dead code, CI | Unused modules and commands | 2 days |
 
 Phases 1–5 are phases 0–4 of the [research report](../research/python-backend-sidecar.md#6-migration-plan). Phases 0 and 6 are new.
 
@@ -433,3 +434,46 @@ Verified 2026-12-13 on the dev Mac: `cargo build` has no warnings; `cargo test` 
 - Dev app, fresh install ([verify-meetily](../../.claude/skills/verify-meetily/SKILL.md), `reset-data`): the sidecar created `meeting_minutes.sqlite` with 11 migrations and the default `settings` row (`custom-openai`). Onboarding finished, and Settings showed the storage paths.
 - Dev app, import: a synthetic `meeting_minutes.db` made with the old FastAPI backend's own `DatabaseManager` (1 meeting with `folder_path`, 1 transcript, `settings`) in the data dir. Onboarding imported it (11 migrations, settings kept), the meeting showed in the sidebar with its transcript, and "Open Recording Folder" opened its folder in Finder. Before the fix above, the same file left no `.sqlite` and the onboarding went on, as designed for a failed import.
 - Dev app, import again after the `transcript_settings` change: the synthetic file also had a plain-text `openaiApiKey` in `settings` and a Deepgram row with a key in `transcript_settings`. After the import, `settings.openaiApiKey` is NULL, `transcript_settings` has 0 rows, neither key is in the bytes of `meeting_minutes.sqlite`, and the source `meeting_minutes.db` is unchanged. The STT step of onboarding showed the gateway from `.env`, not the old Deepgram setting.
+
+## Final test (v0.6.20) and close-out
+
+Result: **the refactor is done.** The released app works without local models, with the Python sidecar, on macOS (Apple Silicon) only.
+
+### Final test (v0.6.20, 2026-12-12)
+
+The owner's Mac ran the released build. Release run 49035412498 built v0.6.20 from commit `ff1d96e`.
+
+- **Update:** the in-app update from v0.6.19 to v0.6.20 works, and the updater signature is valid.
+- **Main paths:** meetings list, recording, summary, "Open Recording Folder", quit and a crash restart pass.
+- **Transcription:** the live transcript and re-transcription work with the STT key saved in the Keychain. The installed app does not read `.env`.
+- **Not tested:** a 30-minute recording. The owner deferred it on 2026-12-12.
+
+### Close-out work after the final test
+
+| PR | Change |
+| --- | --- |
+| #16, #17 | Phase 7: upstream Meetily leftovers are removed from the UI and analytics. The release build gets the PostHog key, and analytics stay off until the user turns them on. |
+| #18 | The sidecar deletes the old local models (about 3.2 GB) and the stale `model_status` field once, at start. |
+| #19 | Each pull request to `master` runs the Python sidecar tests. |
+| #20 | Dead code is removed: about 9,900 lines in Rust, the frontend, the sidecar and the repository. `scripts/dead-code.sh` (knip, vulture, ruff F401) runs on each pull request as a check that does not block a merge. |
+| This PR | All GitHub Actions move to their Node 24 majors: `checkout` v7, `github-script` v9, `setup-node` v7, `cache` v6, `upload-artifact` v7 and `pnpm/action-setup` v6. The release run had warned that Node.js 20 is deprecated. The README now describes the finished app, with new screenshots. |
+
+### Notarization decision
+
+The owner decided on 2026-12-13: **notarization stays off.** This confirms the decision of 2026-12-11.
+
+- **Signing:** each release is signed with the Developer ID (team 4FWU8YBV4X). The build does not notarize (`build.yml` input `notarize=false`).
+- **Effect:** `spctl` says "rejected, source=Unnotarized Developer ID". A DMG downloaded in a browser is blocked on the first start. The user clicks **Open Anyway** in System Settings → Privacy & Security once. The README describes this. In-app updates are not affected.
+- **To change it:** set the repository variable `NOTARIZE_AFTER_RELEASE=true`. The post-release job then sends the DMG to Apple with `notarytool --no-wait`, so the release never waits for Apple.
+
+### Owner decisions not made yet
+
+These items stay as they are until the owner decides:
+
+- **`AudioBufferPool`:** the pool is created but never used.
+- **The capture backend choice:** the "ScreenCaptureKit" option is cpal on an output device.
+- **`get_transcription_status`:** a stub that always returns an empty status.
+- **RNNoise:** compiled in, but turned off.
+- **The `recording-error` event:** Rust emits it, but no UI code listens for it.
+- **3 manual workflows:** `build-macos.yml` and `build-devtest.yml` do not build the sidecar, and `pr-main-check.yml` checks branches that do not exist.
+
