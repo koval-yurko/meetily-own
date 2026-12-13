@@ -1,4 +1,5 @@
 import hashlib
+import json
 import sqlite3
 from pathlib import Path
 
@@ -245,3 +246,35 @@ def test_failed_import_leaves_no_file(tmp_path, no_homebrew):
 
 def test_setup_without_data_dir_is_503():
     assert TestClient(create_app(TOKEN), headers=AUTH).post("/database/setup").status_code == 503
+
+
+def test_remove_old_models(tmp_path):
+    """Installs from before Phase 4 keep local models and their onboarding state; the sidecar deletes them."""
+    (tmp_path / "models" / "parakeet").mkdir(parents=True)
+    (tmp_path / "models" / "parakeet" / "encoder.onnx").write_bytes(b"x" * 1000)
+    (tmp_path / "models" / "summary").mkdir()
+    (tmp_path / "recordings").mkdir()
+    (tmp_path / "recordings" / "audio.mp4").write_bytes(b"audio")
+    status = tmp_path / database_setup.ONBOARDING_FILE
+    status.write_text(
+        '{"status": {"version": "1.0", "completed": true, "current_step": 4, "last_updated": "2026-12-01T00:00:00Z",'
+        ' "model_status": {"parakeet": "downloaded", "selected_summary_model": "qwen3.5:4b"}}}'
+    )
+    keep = {"status": {"version": "1.0", "completed": True, "current_step": 4, "last_updated": "2026-12-01T00:00:00Z"}}
+
+    database_setup.remove_old_models(tmp_path)
+    assert not (tmp_path / "models").exists()
+    assert (tmp_path / "recordings" / "audio.mp4").read_bytes() == b"audio"
+    assert json.loads(status.read_text()) == keep
+
+    database_setup.remove_old_models(tmp_path)  # the next start: nothing to do
+    assert json.loads(status.read_text()) == keep
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["onboarding-status.json", "recordings"]
+
+
+def test_remove_old_models_keeps_bad_or_missing_status(tmp_path):
+    database_setup.remove_old_models(tmp_path)  # a fresh install: no models, no status file
+    assert list(tmp_path.iterdir()) == []
+    (tmp_path / database_setup.ONBOARDING_FILE).write_text("not json")
+    database_setup.remove_old_models(tmp_path)
+    assert (tmp_path / database_setup.ONBOARDING_FILE).read_text() == "not json"

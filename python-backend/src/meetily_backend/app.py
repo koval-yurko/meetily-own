@@ -1,5 +1,6 @@
 import logging
 import hmac
+import threading
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -29,6 +30,9 @@ def create_app(token: str, data_dir: Path | None = None, ffmpeg_path: Path | Non
     app.state.data_dir = data_dir
     app.state.ffmpeg_path = ffmpeg_path
     app.state.db = Database(data_dir)
+    if data_dir:
+        # In a thread: deleting GBs of old models must not delay /health.
+        threading.Thread(target=database_setup.remove_old_models, args=(data_dir,), daemon=True).start()
     app.state.token = token  # WS /transcribe checks it itself: the http middleware does not run for WebSockets
     fail_interrupted = summary.setup(app, app.state.db)
     transcription_jobs.setup(app, app.state.db)
