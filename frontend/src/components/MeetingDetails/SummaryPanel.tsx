@@ -22,7 +22,7 @@ import {
 } from '@/lib/summary-language-preferences';
 import { hasVisibleSummaryContent } from '@/lib/summary-content';
 
-export const SUMMARY_OUTDATED_TEXT =
+const SUMMARY_OUTDATED_TEXT =
   'The transcript was replaced after this summary was made. Generate the summary again to match the new transcript.';
 
 interface SummaryPanelProps {
