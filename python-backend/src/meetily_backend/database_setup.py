@@ -7,6 +7,9 @@ The file is built as <name>.tmp (copy or new file, then all migrations) and rena
 so a failed import leaves no file and the next start is a first launch again.
 """
 
+import json
+import logging
+import shutil
 import sqlite3
 import threading
 from contextlib import closing
@@ -27,7 +30,32 @@ LEGACY_NAME = "meeting_minutes.db"
 # in a migrated file): the user sets up the STT service in onboarding, as on a fresh install.
 NOT_COPIED = {"transcript_settings"}
 
+# Left by installs from before Phase 4: local Whisper/Parakeet/summary models (GBs) and their onboarding state.
+# The app uses external STT/LLM services now; nothing reads them.
+OLD_MODELS_DIR = "models"
+ONBOARDING_FILE = "onboarding-status.json"
+
 _lock = threading.Lock()  # 2 setup calls at once (React runs effects twice in dev) must not both build the file
+
+
+def remove_old_models(data_dir: Path) -> None:
+    """Deletes <data-dir>/models/ and status.model_status in onboarding-status.json. Without them it does nothing."""
+    log = logging.getLogger(__name__)
+    models = data_dir / OLD_MODELS_DIR
+    if models.is_dir() and not models.is_symlink():
+        size = sum(f.stat().st_size for f in models.rglob("*") if f.is_file() and not f.is_symlink())
+        shutil.rmtree(models, ignore_errors=True)
+        log.info("Removed old local models: %.1f GB", size / 1e9)
+    status = data_dir / ONBOARDING_FILE
+    try:
+        data = json.loads(status.read_text())
+    except (OSError, ValueError):
+        return
+    entry = data.get("status") if isinstance(data, dict) else None  # a Tauri store: {"status": {...}}
+    if isinstance(entry, dict) and entry.pop("model_status", None) is not None:
+        tmp = status.with_name(status.name + ".tmp")
+        tmp.write_text(json.dumps(data, indent=2))
+        tmp.replace(status)
 
 
 def legacy_database(data_dir: Path) -> Path | None:
