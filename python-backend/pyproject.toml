@@ -21,6 +21,8 @@ dev = [
     "httpx>=0.27",
     "pyinstaller>=6.11",
     "python-multipart>=0.0.34",
+    "vulture==2.16",
+    "ruff==0.17.7",
 ]
 
 [build-system]
@@ -29,3 +31,10 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/meetily_backend"]
+
+[tool.vulture]
+# Framework hooks look unused: FastAPI routes and middleware, pydantic `model_config`, sqlite3/langdetect attributes.
+paths = ["src"]
+ignore_decorators = ["@router.*", "@app.*"]
+ignore_names = ["model_config", "row_factory", "seed"]
+min_confidence = 60

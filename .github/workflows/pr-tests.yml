@@ -26,3 +26,29 @@ jobs:
       - name: Python backend tests
         working-directory: python-backend
         run: uv run --frozen pytest -q
+
+  dead-code:
+    # Report only: a finding does not block the merge.
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.22.0
+          run_install: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup uv
+        run: pipx install uv
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Dead code check
+        run: scripts/dead-code.sh
