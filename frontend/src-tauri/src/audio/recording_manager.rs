@@ -302,33 +302,6 @@ impl RecordingManager {
         Ok(transcription_receiver)
     }
 
-    /// Stop recording streams without saving (for use when waiting for transcription)
-    pub async fn stop_streams_only(&mut self) -> Result<()> {
-        info!("Stopping recording streams only");
-
-        // Stop device monitoring
-        if let Some(ref mut monitor) = self.device_monitor {
-            monitor.stop_monitoring().await;
-        }
-
-        // Stop recording state first
-        self.state.stop_recording();
-
-        // Stop audio streams
-        let stream_result = self.stream_manager.stop_streams().await;
-        if let Err(ref e) = stream_result {
-            error!("Error stopping audio streams: {}", e);
-        }
-
-        // Stop audio pipeline
-        if let Err(e) = self.pipeline_manager.stop().await {
-            error!("Error stopping audio pipeline: {}", e);
-        }
-
-        debug!("Recording streams stopped successfully");
-        Ok(())
-    }
-
     /// Stop streams and force immediate pipeline flush to process all accumulated audio
     pub async fn stop_streams_and_force_flush(&mut self) -> Result<()> {
         info!("🚀 Stopping recording streams with IMMEDIATE pipeline flush");
@@ -363,7 +336,7 @@ impl RecordingManager {
     }
 
     /// Save recording after transcription is complete
-    pub async fn save_recording_only<R: tauri::Runtime>(&mut self, app: &tauri::AppHandle<R>) -> Result<()> {
+    pub async fn save_recording_only(&mut self) -> Result<()> {
         debug!("Saving recording with transcript chunks");
 
         // Get actual recording duration from state
@@ -371,7 +344,7 @@ impl RecordingManager {
         info!("Recording duration from state: {:?}s", recording_duration);
 
         // Save the recording with actual duration
-        match self.recording_saver.stop_and_save(app, recording_duration).await {
+        match self.recording_saver.stop_and_save(recording_duration).await {
             Ok(Some(file_path)) => {
                 info!("Recording saved successfully to: {}", file_path);
             }
@@ -386,51 +359,6 @@ impl RecordingManager {
 
         debug!("Recording save operation completed");
         Ok(())
-    }
-
-    /// Stop recording and save audio (legacy method)
-    pub async fn stop_recording<R: tauri::Runtime>(&mut self, app: &tauri::AppHandle<R>) -> Result<()> {
-        info!("Stopping recording manager");
-
-        // Get recording duration BEFORE stopping (important!)
-        let recording_duration = self.state.get_active_recording_duration();
-        info!("Recording duration before stop: {:?}s", recording_duration);
-
-        // Stop recording state first
-        self.state.stop_recording();
-
-        // Stop audio streams
-        let stream_result = self.stream_manager.stop_streams().await;
-        if let Err(ref e) = stream_result {
-            error!("Error stopping audio streams: {}", e);
-        }
-
-        // Stop audio pipeline
-        if let Err(e) = self.pipeline_manager.stop().await {
-            error!("Error stopping audio pipeline: {}", e);
-        }
-
-        // Save the recording with actual duration
-        match self.recording_saver.stop_and_save(app, recording_duration).await {
-            Ok(Some(file_path)) => {
-                info!("Recording saved successfully to: {}", file_path);
-            }
-            Ok(None) => {
-                info!("Recording not saved (auto-save disabled or no audio data)");
-            }
-            Err(e) => {
-                error!("Failed to save recording: {}", e);
-                // Don't fail the stop operation if saving fails
-            }
-        }
-
-        info!("Recording manager stopped");
-        Ok(())
-    }
-
-    /// Get recording stats from the saver
-    pub fn get_recording_stats(&self) -> (usize, u32) {
-        self.recording_saver.get_stats()
     }
 
     /// Check if currently recording
@@ -483,11 +411,6 @@ impl RecordingManager {
     /// Get current pause duration if paused
     pub fn get_current_pause_duration(&self) -> Option<f64> {
         self.state.get_current_pause_duration()
-    }
-
-    /// Get error information
-    pub fn get_error_info(&self) -> (u32, Option<super::recording_state::AudioError>) {
-        (self.state.get_error_count(), self.state.get_last_error())
     }
 
     /// Get active stream count

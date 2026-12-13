@@ -1,6 +1,5 @@
 // Audio capture implementations module
 
-pub mod microphone;
 pub mod backend_config;
 
 pub mod core_audio;

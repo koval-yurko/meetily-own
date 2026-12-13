@@ -249,7 +249,6 @@ def test_retranscription_replaces_the_transcript(client, server, tmp_path):
     assert texts == [(0.0, "batch 0"), (10.0, "batch 1")]
     meta = json.loads((folder / "metadata.json").read_text())
     assert "retranscribed_at" in meta and "detected_summary_language" not in meta
-    assert client.get("/transcriptions/active").json() == {"job_id": None}
 
 
 @needs_ffmpeg

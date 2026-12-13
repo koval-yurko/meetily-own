@@ -39,12 +39,6 @@ export function deviceLabel(device: Pick<AudioDevice, 'name' | 'label'>): string
   return label ? label : device.name;
 }
 
-export function labelForId(devices: readonly AudioDevice[], id: string | null): string | null {
-  if (id === null) return null;
-  const match = devices.find((d) => d.name === id);
-  return match ? deviceLabel(match) : id;
-}
-
 export function isDeviceAvailable(
   devices: readonly AudioDevice[],
   type: AudioDevice['device_type'],

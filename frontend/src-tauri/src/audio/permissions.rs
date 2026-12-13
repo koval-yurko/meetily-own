@@ -46,23 +46,6 @@ pub fn request_screen_recording_permission() -> Result<()> {
     }
 }
 
-/// Check and request Audio Capture permission if not granted
-/// Returns true if permission is granted, false otherwise
-pub fn ensure_screen_recording_permission() -> bool {
-    if check_screen_recording_permission() {
-        return true;
-    }
-
-    warn!("Audio Capture permission not granted - requesting...");
-
-    if let Err(e) = request_screen_recording_permission() {
-        error!("Failed to request Audio Capture permission: {}", e);
-        return false;
-    }
-
-    false // Permission will be granted after restart
-}
-
 /// Trigger system audio permission request and verify it was granted
 /// Returns Ok(true) if permission granted (tap created successfully), Ok(false) if denied
 pub fn trigger_system_audio_permission() -> Result<bool> {

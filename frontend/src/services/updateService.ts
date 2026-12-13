@@ -59,7 +59,7 @@ export interface UpdateProgress {
  * Update Service
  * Singleton service for managing app updates
  */
-export class UpdateService {
+class UpdateService {
   private updateCheckInProgress = false;
   private lastCheckTime: number | null = null;
   private readonly CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // 24 hours
@@ -146,14 +146,6 @@ export class UpdateService {
       console.error('Failed to download/install update:', error);
       throw error;
     }
-  }
-
-  /**
-   * Get the current app version
-   * @returns Promise with version string
-   */
-  async getCurrentVersion(): Promise<string> {
-    return getVersion();
   }
 
   /**

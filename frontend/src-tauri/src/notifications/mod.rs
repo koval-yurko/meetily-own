@@ -10,7 +10,7 @@ pub use types::{
     Notification, NotificationType, NotificationPriority, NotificationTimeout
 };
 pub use settings::{
-    NotificationSettings, ConsentManager, get_default_settings
+    NotificationSettings, ConsentManager
 };
 pub use manager::NotificationManager;
 pub use system::SystemNotificationHandler;

@@ -87,16 +87,6 @@ impl InputDeviceKind {
         }
     }
 
-    /// Check if this device type is Bluetooth (has wireless characteristics)
-    pub fn is_bluetooth(&self) -> bool {
-        matches!(self, InputDeviceKind::Bluetooth)
-    }
-
-    /// Check if this device type is wired (low latency, stable)
-    pub fn is_wired(&self) -> bool {
-        matches!(self, InputDeviceKind::Wired)
-    }
-
     // ========================================================================
     // Layer 2: Cross-Platform Name Heuristics
     // ========================================================================
@@ -266,55 +256,6 @@ impl InputDeviceKind {
 }
 
 // ============================================================================
-// Helper Functions
-// ============================================================================
-
-/// Calculate adaptive buffer timeout based on device characteristics
-///
-/// Uses Cap's strategy: base latency × 2 (headroom), clamped to device-specific range
-///
-/// # Arguments
-/// * `device_kind` - The detected device type
-/// * `buffer_size` - Reported buffer size in frames
-/// * `sample_rate` - Sample rate in Hz
-///
-/// # Returns
-/// The calculated buffer timeout duration
-pub fn calculate_buffer_timeout(
-    device_kind: InputDeviceKind,
-    buffer_size: u32,
-    sample_rate: u32,
-) -> Duration {
-    // Get device-specific timeout range
-    let (min_timeout, max_timeout) = device_kind.buffer_timeout();
-
-    // If buffer size unknown, use minimum for device type
-    if sample_rate == 0 || buffer_size == 0 {
-        return min_timeout;
-    }
-
-    // Calculate base timeout from reported buffer size
-    let base = Duration::from_secs_f64(buffer_size as f64 / sample_rate as f64);
-
-    // Add 2x headroom for jitter (Cap's strategy)
-    let with_headroom = base.mul_f32(2.0);
-
-    // Clamp to device-specific range
-    clamp_duration(with_headroom, min_timeout, max_timeout)
-}
-
-/// Clamp duration to a range
-fn clamp_duration(duration: Duration, min: Duration, max: Duration) -> Duration {
-    if duration < min {
-        min
-    } else if duration > max {
-        max
-    } else {
-        duration
-    }
-}
-
-// ============================================================================
 // Tests
 // ============================================================================
 
@@ -363,34 +304,6 @@ mod tests {
         let (min, max) = InputDeviceKind::Bluetooth.buffer_timeout();
         assert_eq!(min, Duration::from_millis(80));
         assert_eq!(max, Duration::from_millis(200));
-    }
-
-    #[test]
-    fn test_calculate_buffer_timeout_bluetooth() {
-        // AirPods: 3840 frames at 48kHz = 80ms base
-        // With 2x headroom = 160ms
-        // Should clamp to 80-200ms range
-        let timeout = calculate_buffer_timeout(
-            InputDeviceKind::Bluetooth,
-            3840,
-            48000,
-        );
-        assert_eq!(timeout, Duration::from_millis(160));
-    }
-
-    #[test]
-    fn test_calculate_buffer_timeout_wired() {
-        // Built-in: 512 frames at 48kHz = 10.67ms base
-        // With 2x headroom = 21.3ms
-        // Should clamp to 20-50ms range
-        let timeout = calculate_buffer_timeout(
-            InputDeviceKind::Wired,
-            512,
-            48000,
-        );
-        // 21.33ms rounds to 21ms
-        assert!(timeout >= Duration::from_millis(20));
-        assert!(timeout <= Duration::from_millis(50));
     }
 
     #[test]

@@ -6,7 +6,7 @@
  * - Native formats: MP4, M4A, WAV, MP3, FLAC, OGG, AAC
  * - FFmpeg-backed: MKV, WebM, WMA
  */
-export const AUDIO_EXTENSIONS = [
+const AUDIO_EXTENSIONS = [
   'mp4', 'm4a', 'wav', 'mp3', 'flac', 'ogg', 'aac', 'mkv', 'webm', 'wma'
 ] as const;
 
@@ -19,7 +19,7 @@ export const isAudioExtension = (ext: string): ext is AudioExtension =>{
 /**
  * Human-readable format names for display
  */
-export const AUDIO_FORMAT_DISPLAY_NAMES: Record<AudioExtension, string> = {
+const AUDIO_FORMAT_DISPLAY_NAMES: Record<AudioExtension, string> = {
   mp4: 'MP4',
   m4a: 'M4A',
   wav: 'WAV',

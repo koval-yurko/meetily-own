@@ -6,7 +6,7 @@ import { Info, Loader2, Copy, Check } from 'lucide-react';
 import { AnalyticsContext } from './AnalyticsProvider';
 import { load } from '@tauri-apps/plugin-store';
 import { invoke } from '@tauri-apps/api/core';
-import { Analytics } from '@/lib/analytics';
+import Analytics from '@/lib/analytics';
 import AnalyticsDataModal from './AnalyticsDataModal';
 
 const ANALYTICS_DEFAULT_OFF_MIGRATION_KEY = 'analyticsDefaultOffMigrationV1';
