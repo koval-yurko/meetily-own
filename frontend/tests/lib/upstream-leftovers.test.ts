@@ -72,8 +72,8 @@ describe('privacy texts and icons match the fork', () => {
 });
 
 describe('release builds get the PostHog key', () => {
-  // release.yml builds with build.yml; build-macos.yml is the manual build
-  for (const name of ['build.yml', 'build-macos.yml']) {
+  // release.yml and the manual build-test.yml both build with build.yml
+  for (const name of ['build.yml']) {
     test(`${name} passes POSTHOG_API_KEY and POSTHOG_HOST from secrets`, () => {
       const wf = readFileSync(join(root, '..', '.github', 'workflows', name), 'utf8');
       expect(wf).toContain('POSTHOG_API_KEY: ${{ secrets.POSTHOG_API_KEY }}');

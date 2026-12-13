@@ -456,7 +456,7 @@ The owner's Mac ran the released build. Release run 49035412498 built v0.6.20 fr
 | #18 | The sidecar deletes the old local models (about 3.2 GB) and the stale `model_status` field once, at start. |
 | #19 | Each pull request to `master` runs the Python sidecar tests. |
 | #20 | Dead code is removed: about 9,900 lines in Rust, the frontend, the sidecar and the repository. `scripts/dead-code.sh` (knip, vulture, ruff F401) runs on each pull request as a check that does not block a merge. |
-| This PR | All GitHub Actions move to their Node 24 majors: `checkout` v7, `github-script` v9, `setup-node` v7, `cache` v6, `upload-artifact` v7 and `pnpm/action-setup` v6. The release run had warned that Node.js 20 is deprecated. The README now describes the finished app, with new screenshots. |
+| This PR | All GitHub Actions move to their Node 24 majors: `checkout` v7, `github-script` v9, `setup-node` v7, `cache` v6, `upload-artifact` v7 and `pnpm/action-setup` v6. The release run had warned that Node.js 20 is deprecated. The README now describes the finished app, with new screenshots. The manual workflows `build-macos.yml` and `build-devtest.yml` are deleted: they did not build the sidecar, so a run failed. `pr-main-check.yml` is deleted too: it checked branches that do not exist. `build-test.yml` (a manual, signed run of `build.yml`) is the manual build now. |
 
 ### Notarization decision
 
@@ -475,5 +475,4 @@ These items stay as they are until the owner decides:
 - **`get_transcription_status`:** a stub that always returns an empty status.
 - **RNNoise:** compiled in, but turned off.
 - **The `recording-error` event:** Rust emits it, but no UI code listens for it.
-- **3 manual workflows:** `build-macos.yml` and `build-devtest.yml` do not build the sidecar, and `pr-main-check.yml` checks branches that do not exist.
 
