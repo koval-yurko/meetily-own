@@ -10,7 +10,7 @@ mock.module('@tauri-apps/api/core', () => ({ ...originalCore,
   invoke: invokeMock,
 }));
 // The analytics module must load after the Tauri invoke mock is registered.
-const { Analytics } = await import('../../src/lib/analytics');
+const { default: Analytics } = await import('../../src/lib/analytics');
 
 describe('summary generation analytics', () => {
   test('sends whole seconds and preserves an omitted duration', async () => {

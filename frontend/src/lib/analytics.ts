@@ -18,7 +18,7 @@ export interface UserSession {
   is_active: boolean;
 }
 
-export class Analytics {
+class Analytics {
   private static initialized = false;
   private static initializationPromise: Promise<void> | null = null;
   private static sessionStartTime: number | null = null;

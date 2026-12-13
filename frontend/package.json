@@ -9,7 +9,6 @@
         "tauri": "tauri",
         "tauri:dev": "tauri dev",
         "tauri:build": "tauri build",
-        "lint": "next lint",
         "knip": "knip"
     },
     "dependencies": {
