@@ -1,0 +1,28 @@
+name: PR tests
+
+# Gives each pull request to master a check, so "CI is green" before a merge has a meaning.
+# release.yml runs the same tests only after the merge.
+on:
+  pull_request:
+    branches: [master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python-backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup uv
+        # Not astral-sh/setup-uv: the repo allows only listed actions.
+        run: pipx install uv
+
+      - name: Python backend tests
+        working-directory: python-backend
+        run: uv run --frozen pytest -q
