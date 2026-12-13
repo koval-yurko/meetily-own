@@ -9,7 +9,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen, UnlistenFn } from '@tauri-apps/api/event';
 import { TranscriptUpdate, Transcript } from '@/types';
 
-export interface TranscriptionStatus {
+interface TranscriptionStatus {
   chunks_in_queue: number;
   is_processing: boolean;
   last_activity_ms: number;
@@ -26,7 +26,7 @@ export interface TranscriptionErrorPayload {
  * Transcript Service
  * Singleton service for managing transcription operations and transcript history
  */
-export class TranscriptService {
+class TranscriptService {
   /**
    * Get transcript history from backend (for reload sync)
    * @returns Promise<Transcript[]>
@@ -52,37 +52,6 @@ export class TranscriptService {
    */
   async onTranscriptUpdate(callback: (update: TranscriptUpdate) => void): Promise<UnlistenFn> {
     return listen<TranscriptUpdate>('transcript-update', (event) => {
-      callback(event.payload);
-    });
-  }
-
-  /**
-   * Listen for transcription-complete event
-   * @param callback - Function to call when transcription processing is complete
-   * @returns Promise that resolves to unlisten function
-   */
-  async onTranscriptionComplete(callback: () => void): Promise<UnlistenFn> {
-    return listen('transcription-complete', callback);
-  }
-
-  /**
-   * Listen for transcription-error event (structured errors)
-   * @param callback - Function to call when transcription error occurs
-   * @returns Promise that resolves to unlisten function
-   */
-  async onTranscriptionError(callback: (error: TranscriptionErrorPayload) => void): Promise<UnlistenFn> {
-    return listen<TranscriptionErrorPayload>('transcription-error', (event) => {
-      callback(event.payload);
-    });
-  }
-
-  /**
-   * Listen for transcript-error event (legacy error format)
-   * @param callback - Function to call when transcript error occurs
-   * @returns Promise that resolves to unlisten function
-   */
-  async onTranscriptError(callback: (error: string) => void): Promise<UnlistenFn> {
-    return listen<string>('transcript-error', (event) => {
       callback(event.payload);
     });
   }

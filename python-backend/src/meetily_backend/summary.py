@@ -552,15 +552,6 @@ def list_templates():
     return out
 
 
-@router.get("/templates/{template_id}")
-def template_details(template_id: str):
-    try:
-        t = get_template(template_id)
-    except ValueError as e:
-        raise HTTPException(404, str(e)) from None
-    return {"id": template_id, "name": t["name"], "description": t["description"], "sections": [s["title"] for s in t["sections"]]}
-
-
 @router.post("/summaries", status_code=202)
 async def start_summary(body: SummaryRequest, request: Request, db=Depends(get_db)):
     if not body.text.strip():

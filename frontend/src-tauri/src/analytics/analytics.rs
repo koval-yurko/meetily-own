@@ -27,13 +27,6 @@ fn sanitize_analytics_properties(mut properties: HashMap<String, String>) -> Has
     properties
 }
 
-fn meeting_started_properties(meeting_id: &str) -> HashMap<String, String> {
-    let mut properties = HashMap::new();
-    properties.insert("meeting_id".to_string(), meeting_id.to_string());
-    properties.insert("timestamp".to_string(), chrono::Utc::now().to_rfc3339());
-    properties
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AnalyticsConfig {
     pub api_key: String,
@@ -233,50 +226,12 @@ impl AnalyticsClient {
         self.current_session.lock().await.clone()
     }
 
-    pub async fn is_session_active(&self) -> bool {
-        self.current_session.lock().await.is_some()
-    }
-
-    // Meeting-specific event tracking methods
-    pub async fn track_meeting_started(&self, meeting_id: &str) -> Result<(), String> {
-        self.track_event("meeting_started", Some(meeting_started_properties(meeting_id))).await
-    }
-
-    pub async fn track_recording_started(&self, meeting_id: &str) -> Result<(), String> {
-        let mut properties = HashMap::new();
-        properties.insert("meeting_id".to_string(), meeting_id.to_string());
-        properties.insert("timestamp".to_string(), chrono::Utc::now().to_rfc3339());
-        
-        self.track_event("recording_started", Some(properties)).await
-    }
-
-    pub async fn track_recording_stopped(&self, meeting_id: &str, duration_seconds: Option<u64>) -> Result<(), String> {
-        let mut properties = HashMap::new();
-        properties.insert("meeting_id".to_string(), meeting_id.to_string());
-        properties.insert("timestamp".to_string(), chrono::Utc::now().to_rfc3339());
-        
-        if let Some(duration) = duration_seconds {
-            properties.insert("duration_seconds".to_string(), duration.to_string());
-        }
-        
-        self.track_event("recording_stopped", Some(properties)).await
-    }
-
     pub async fn track_meeting_deleted(&self, meeting_id: &str) -> Result<(), String> {
         let mut properties = HashMap::new();
         properties.insert("meeting_id".to_string(), meeting_id.to_string());
         properties.insert("timestamp".to_string(), chrono::Utc::now().to_rfc3339());
 
         self.track_event("meeting_deleted", Some(properties)).await
-    }
-
-    pub async fn track_settings_changed(&self, setting_type: &str, new_value: &str) -> Result<(), String> {
-        let mut properties = HashMap::new();
-        properties.insert("setting_type".to_string(), setting_type.to_string());
-        properties.insert("new_value".to_string(), new_value.to_string());
-        properties.insert("timestamp".to_string(), chrono::Utc::now().to_rfc3339());
-        
-        self.track_event("settings_changed", Some(properties)).await
     }
 
     pub async fn track_app_started(&self, version: &str) -> Result<(), String> {
@@ -322,26 +277,6 @@ impl AnalyticsClient {
         }
         
         self.track_event("summary_generation_completed", Some(properties)).await
-    }
-
-    pub async fn track_summary_regenerated(&self, model_provider: &str, model_name: &str) -> Result<(), String> {
-        let mut properties = HashMap::new();
-        properties.insert("model_provider".to_string(), model_provider.to_string());
-        properties.insert("model_name".to_string(), model_name.to_string());
-        properties.insert("timestamp".to_string(), chrono::Utc::now().to_rfc3339());
-        
-        self.track_event("summary_regenerated", Some(properties)).await
-    }
-
-    pub async fn track_model_changed(&self, old_provider: &str, old_model: &str, new_provider: &str, new_model: &str) -> Result<(), String> {
-        let mut properties = HashMap::new();
-        properties.insert("old_provider".to_string(), old_provider.to_string());
-        properties.insert("old_model".to_string(), old_model.to_string());
-        properties.insert("new_provider".to_string(), new_provider.to_string());
-        properties.insert("new_model".to_string(), new_model.to_string());
-        properties.insert("timestamp".to_string(), chrono::Utc::now().to_rfc3339());
-        
-        self.track_event("model_changed", Some(properties)).await
     }
 
     pub async fn track_custom_prompt_used(&self, prompt_length: usize) -> Result<(), String> {
@@ -559,14 +494,5 @@ mod tests {
             .expect("ending a session must not wait on its own session mutex")
             .unwrap();
         capture_server.await.unwrap();
-    }
-
-    #[test]
-    fn meeting_started_properties_do_not_include_title() {
-        let properties = meeting_started_properties("meeting-123");
-
-        assert_eq!(properties.get("meeting_id"), Some(&"meeting-123".to_string()));
-        assert!(properties.contains_key("timestamp"));
-        assert!(!properties.contains_key("meeting_title"));
     }
 }

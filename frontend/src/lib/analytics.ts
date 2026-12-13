@@ -20,7 +20,6 @@ export interface UserSession {
 
 export class Analytics {
   private static initialized = false;
-  private static currentUserId: string | null = null;
   private static initializationPromise: Promise<void> | null = null;
   private static sessionStartTime: number | null = null;
   private static meetingsInSession: number = 0;
@@ -59,7 +58,6 @@ export class Analytics {
     try {
       await invoke('disable_analytics');
       this.initialized = false;
-      this.currentUserId = null;
       this.initializationPromise = null;
       this.reportedTranscriptionErrorCodes.clear();
       console.log('Analytics disabled successfully');
@@ -98,7 +96,6 @@ export class Analytics {
 
     try {
       await invoke('identify_user', { userId, properties });
-      this.currentUserId = userId;
     } catch (error) {
       console.error(`Failed to identify user ${userId}:`, error);
     }
@@ -113,7 +110,6 @@ export class Analytics {
 
     try {
       const sessionId = await invoke('start_analytics_session', { userId });
-      this.currentUserId = userId;
       this.reportedTranscriptionErrorCodes.clear();
       
       return sessionId as string;
@@ -150,17 +146,6 @@ export class Analytics {
       await invoke('track_user_first_launch');
     } catch (error) {
       console.error('Failed to track user first launch:', error);
-    }
-  }
-
-  static async isSessionActive(): Promise<boolean> {
-    if (!this.initialized) return false;
-
-    try {
-      return await invoke('is_analytics_session_active');
-    } catch (error) {
-      console.error('Failed to check session status:', error);
-      return false;
     }
   }
 
@@ -234,10 +219,6 @@ export class Analytics {
     } catch (error) {
       console.error('Failed to check daily usage:', error);
     }
-  }
-
-  static getCurrentUserId(): string | null {
-    return this.currentUserId;
   }
 
   // Platform/Device detection methods
@@ -350,40 +331,6 @@ export class Analytics {
     }
   }
 
-  static async hasUsedFeatureBefore(featureName: string): Promise<boolean> {
-    try {
-      const { Store } = await import('@tauri-apps/plugin-store');
-      const store = await Store.load('analytics.json');
-      const features = await store.get<Record<string, any>>('features_used') || {};
-      return !!features[featureName];
-    } catch (error) {
-      console.error(`Failed to check feature usage for ${featureName}:`, error);
-      return false;
-    }
-  }
-
-  static async markFeatureUsed(featureName: string): Promise<void> {
-    try {
-      const { Store } = await import('@tauri-apps/plugin-store');
-      const store = await Store.load('analytics.json');
-      const features = await store.get<Record<string, any>>('features_used') || {};
-
-      if (!features[featureName]) {
-        features[featureName] = {
-          first_used: new Date().toISOString(),
-          use_count: 1
-        };
-      } else {
-        features[featureName].use_count++;
-      }
-
-      await store.set('features_used', features);
-      await store.save();
-    } catch (error) {
-      console.error(`Failed to mark feature used for ${featureName}:`, error);
-    }
-  }
-
   // Enhanced session tracking with platform info
   static async trackSessionStarted(sessionId: string): Promise<void> {
     if (!this.initialized) return;
@@ -463,35 +410,6 @@ export class Analytics {
     }
   }
 
-  // Feature usage tracking with platform info
-  static async trackFeatureUsedEnhanced(featureName: string, properties?: Record<string, any>): Promise<void> {
-    if (!this.initialized) return;
-
-    try {
-      const deviceInfo = await this.getDeviceInfo();
-      const isFirstUse = !(await this.hasUsedFeatureBefore(featureName));
-      await this.markFeatureUsed(featureName);
-
-      const trackingProperties: AnalyticsProperties = {
-        feature_name: featureName,
-        is_first_use: isFirstUse.toString(),
-        platform: deviceInfo.platform,
-        os_version: deviceInfo.os_version
-      };
-
-      // Add additional properties if provided
-      if (properties) {
-        Object.entries(properties).forEach(([key, value]) => {
-          trackingProperties[key] = String(value);
-        });
-      }
-
-      await this.track('feature_used', trackingProperties);
-    } catch (error) {
-      console.error(`Failed to track feature used: ${featureName}`, error);
-    }
-  }
-
   // Copy tracking with frequency
   static async trackCopy(copyType: 'transcript' | 'summary', properties?: Record<string, any>): Promise<void> {
     if (!this.initialized) return;
@@ -534,36 +452,6 @@ export class Analytics {
   }
 
   // Meeting-specific tracking methods
-  static async trackMeetingStarted(meetingId: string): Promise<void> {
-    if (!this.initialized) return;
-
-    try {
-      await invoke('track_meeting_started', { meetingId });
-    } catch (error) {
-      console.error('Failed to track meeting started:', error);
-    }
-  }
-
-  static async trackRecordingStarted(meetingId: string): Promise<void> {
-    if (!this.initialized) return;
-
-    try {
-      await invoke('track_recording_started', { meetingId });
-    } catch (error) {
-      console.error('Failed to track recording started:', error);
-    }
-  }
-
-  static async trackRecordingStopped(meetingId: string, durationSeconds?: number): Promise<void> {
-    if (!this.initialized) return;
-
-    try {
-      await invoke('track_recording_stopped', { meetingId, durationSeconds });
-    } catch (error) {
-      console.error('Failed to track recording stopped:', error);
-    }
-  }
-
   static async trackMeetingDeleted(meetingId: string): Promise<void> {
     if (!this.initialized) return;
 
@@ -571,16 +459,6 @@ export class Analytics {
       await invoke('track_meeting_deleted', { meetingId });
     } catch (error) {
       console.error('Failed to track meeting deleted:', error);
-    }
-  }
-
-  static async trackSettingsChanged(settingType: string, newValue: string): Promise<void> {
-    if (!this.initialized) return;
-
-    try {
-      await invoke('track_settings_changed', { settingType, newValue });
-    } catch (error) {
-      console.error('Failed to track settings changed:', error);
     }
   }
 
@@ -626,7 +504,6 @@ export class Analytics {
   // Reset initialization state (useful for testing)
   static reset(): void {
     this.initialized = false;
-    this.currentUserId = null;
     this.initializationPromise = null;
     this.reportedTranscriptionErrorCodes.clear();
   }
@@ -795,44 +672,6 @@ export class Analytics {
       console.log('Summary generation completed event tracked successfully');
     } catch (error) {
       console.error('Failed to track summary generation completed:', error);
-    }
-  }
-
-  static async trackSummaryRegenerated(modelProvider: string, modelName: string) {
-    if (!this.initialized) {
-      console.warn('Analytics not initialized, skipping summary regenerated tracking');
-      return;
-    }
-
-    try {
-      console.log('Tracking summary regenerated event:', { modelProvider, modelName });
-      await invoke('track_summary_regenerated', {
-        modelProvider,
-        modelName
-      });
-      console.log('Summary regenerated event tracked successfully');
-    } catch (error) {
-      console.error('Failed to track summary regenerated:', error);
-    }
-  }
-
-  static async trackModelChanged(oldProvider: string, oldModel: string, newProvider: string, newModel: string) {
-    if (!this.initialized) {
-      console.warn('Analytics not initialized, skipping model changed tracking');
-      return;
-    }
-
-    try {
-      console.log('Tracking model changed event:', { oldProvider, oldModel, newProvider, newModel });
-      await invoke('track_model_changed', {
-        oldProvider,
-        oldModel,
-        newProvider,
-        newModel
-      });
-      console.log('Model changed event tracked successfully');
-    } catch (error) {
-      console.error('Failed to track model changed:', error);
     }
   }
 

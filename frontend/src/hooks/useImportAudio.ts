@@ -5,7 +5,7 @@ import { applyPinnedSummaryLanguageToMeeting } from '@/lib/summary-language-pref
 import { toast } from 'sonner';
 import { cancelJob, followJob, startImportJob, type JobEvent } from '@/services/transcriptionJobService';
 
-export interface AudioFileInfo {
+interface AudioFileInfo {
   path: string;
   filename: string;
   duration_seconds: number;
@@ -13,7 +13,7 @@ export interface AudioFileInfo {
   format: string;
 }
 
-export interface ImportProgress {
+interface ImportProgress {
   stage: string;
   progress_percentage: number;
   message: string;
@@ -26,11 +26,7 @@ export interface ImportResult {
   duration_seconds: number;
 }
 
-export interface ImportError {
-  error: string;
-}
-
-export type ImportStatus = 'idle' | 'validating' | 'processing' | 'complete' | 'error';
+type ImportStatus = 'idle' | 'validating' | 'processing' | 'complete' | 'error';
 
 export interface UseImportAudioOptions {
   onComplete?: (result: ImportResult) => void;

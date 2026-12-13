@@ -137,12 +137,6 @@ pub struct RecordingArgs {
     pub save_path: String,
 }
 
-#[derive(Debug, Serialize, Clone)]
-pub struct TranscriptionStatus {
-    pub chunks_in_queue: usize,
-    pub is_processing: bool,
-    pub last_activity_ms: u64,
-}
 
 fn map_recording_start_error<R: Runtime>(
     app: &AppHandle<R>,
@@ -343,11 +337,6 @@ async fn prepare_audio_for_recording(
 // ============================================================================
 // RECORDING COMMANDS
 // ============================================================================
-
-/// Start recording with default devices
-pub async fn start_recording<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
-    start_recording_with_meeting_name(app, None).await
-}
 
 /// Start recording with default devices and optional meeting name
 pub async fn start_recording_with_meeting_name<R: Runtime>(
@@ -891,7 +880,7 @@ async fn stop_recording_for_session<R: Runtime>(
 
         match tokio::time::timeout(
             tokio::time::Duration::from_secs(300), // 5 minutes max for file I/O
-            manager.save_recording_only(&app)
+            manager.save_recording_only()
         ).await {
             Ok(Ok(_)) => {
                 info!("Recording data saved successfully during cleanup");
@@ -968,15 +957,6 @@ async fn stop_recording_for_session<R: Runtime>(
 /// Check if recording is active
 pub async fn is_recording() -> bool {
     IS_RECORDING.load(Ordering::SeqCst)
-}
-
-/// Get recording statistics
-pub async fn get_transcription_status() -> TranscriptionStatus {
-    TranscriptionStatus {
-        chunks_in_queue: 0,
-        is_processing: IS_RECORDING.load(Ordering::SeqCst),
-        last_activity_ms: 0,
-    }
 }
 
 /// Pause the current recording
@@ -1122,19 +1102,6 @@ pub async fn get_recording_meeting_name() -> Result<Option<String>, String> {
     } else {
         Ok(None)
     }
-}
-
-// ============================================================================
-// DEVICE MONITORING COMMANDS (AirPods/Bluetooth disconnect/reconnect support)
-// ============================================================================
-
-/// Get information about the active audio output device
-/// Used to warn users about Bluetooth playback issues
-#[tauri::command]
-pub async fn get_active_audio_output() -> Result<super::playback_monitor::AudioOutputInfo, String> {
-    super::playback_monitor::get_active_audio_output()
-        .await
-        .map_err(|e| format!("Failed to get audio output info: {}", e))
 }
 
 // ============================================================================

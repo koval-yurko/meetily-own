@@ -77,48 +77,6 @@ pub async fn identify_user(user_id: String, properties: Option<HashMap<String, S
 }
 
 #[command]
-pub async fn track_meeting_started(meeting_id: String) -> Result<(), String> {
-    let client = {
-        let guard = ANALYTICS_CLIENT.lock().unwrap();
-        guard.as_ref().cloned()
-    };
-    
-    if let Some(client) = client {
-        client.track_meeting_started(&meeting_id).await
-    } else {
-        Err("Analytics client not initialized".to_string())
-    }
-}
-
-#[command]
-pub async fn track_recording_started(meeting_id: String) -> Result<(), String> {
-    let client = {
-        let guard = ANALYTICS_CLIENT.lock().unwrap();
-        guard.as_ref().cloned()
-    };
-    
-    if let Some(client) = client {
-        client.track_recording_started(&meeting_id).await
-    } else {
-        Err("Analytics client not initialized".to_string())
-    }
-}
-
-#[command]
-pub async fn track_recording_stopped(meeting_id: String, duration_seconds: Option<u64>) -> Result<(), String> {
-    let client = {
-        let guard = ANALYTICS_CLIENT.lock().unwrap();
-        guard.as_ref().cloned()
-    };
-    
-    if let Some(client) = client {
-        client.track_recording_stopped(&meeting_id, duration_seconds).await
-    } else {
-        Err("Analytics client not initialized".to_string())
-    }
-}
-
-#[command]
 pub async fn track_meeting_deleted(meeting_id: String) -> Result<(), String> {
     let client = {
         let guard = ANALYTICS_CLIENT.lock().unwrap();
@@ -127,20 +85,6 @@ pub async fn track_meeting_deleted(meeting_id: String) -> Result<(), String> {
     
     if let Some(client) = client {
         client.track_meeting_deleted(&meeting_id).await
-    } else {
-        Err("Analytics client not initialized".to_string())
-    }
-}
-
-#[command]
-pub async fn track_settings_changed(setting_type: String, new_value: String) -> Result<(), String> {
-    let client = {
-        let guard = ANALYTICS_CLIENT.lock().unwrap();
-        guard.as_ref().cloned()
-    };
-    
-    if let Some(client) = client {
-        client.track_settings_changed(&setting_type, &new_value).await
     } else {
         Err("Analytics client not initialized".to_string())
     }
@@ -232,34 +176,6 @@ pub async fn track_summary_generation_completed(model_provider: String, model_na
     
     if let Some(client) = client {
         client.track_summary_generation_completed(&model_provider, &model_name, success, duration_seconds, error_message.as_deref()).await
-    } else {
-        Err("Analytics client not initialized".to_string())
-    }
-}
-
-#[command]
-pub async fn track_summary_regenerated(model_provider: String, model_name: String) -> Result<(), String> {
-    let client = {
-        let guard = ANALYTICS_CLIENT.lock().unwrap();
-        guard.as_ref().cloned()
-    };
-    
-    if let Some(client) = client {
-        client.track_summary_regenerated(&model_provider, &model_name).await
-    } else {
-        Err("Analytics client not initialized".to_string())
-    }
-}
-
-#[command]
-pub async fn track_model_changed(old_provider: String, old_model: String, new_provider: String, new_model: String) -> Result<(), String> {
-    let client = {
-        let guard = ANALYTICS_CLIENT.lock().unwrap();
-        guard.as_ref().cloned()
-    };
-    
-    if let Some(client) = client {
-        client.track_model_changed(&old_provider, &old_model, &new_provider, &new_model).await
     } else {
         Err("Analytics client not initialized".to_string())
     }
@@ -358,20 +274,6 @@ pub async fn track_analytics_transparency_viewed() -> Result<(), String> {
         client.track_analytics_transparency_viewed().await
     } else {
         Err("Analytics client not initialized".to_string())
-    }
-}
-
-#[command]
-pub async fn is_analytics_session_active() -> bool {
-    let client = {
-        let guard = ANALYTICS_CLIENT.lock().unwrap();
-        guard.as_ref().cloned()
-    };
-    
-    if let Some(client) = client {
-        client.is_session_active().await
-    } else {
-        false
     }
 }
 

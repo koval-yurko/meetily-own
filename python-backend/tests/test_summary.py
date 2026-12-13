@@ -10,7 +10,7 @@ from meetily_backend import keychain
 from meetily_backend.app import create_app
 from meetily_backend.db import DB_NAME
 from meetily_backend.llm import LlmError, OpenAICompatLLM, check_connection
-from meetily_backend.summary import chunk_text, clean_markdown, is_renderable, strip_title
+from meetily_backend.summary import chunk_text, clean_markdown, get_template, is_renderable, strip_title
 from meetily_backend.summary_language import detect
 
 TOKEN = "t0ken"
@@ -248,8 +248,9 @@ def test_templates_and_saved_summary(app_client, llm):
     c = app_client
     ids = {t["id"] for t in c.get("/templates").json()}
     assert {"standard_meeting", "daily_standup"} <= ids
-    assert c.get("/templates/standard_meeting").json()["sections"][0] == "Summary"
-    assert c.get("/templates/..%2Fx").status_code == 404
+    assert get_template("standard_meeting")["sections"][0]["title"] == "Summary"
+    with pytest.raises(ValueError):
+        get_template("../x")
     assert c.put(f"/meetings/{c.meeting_id}/summary", json={"summary": {"markdown": "x"}}).status_code == 404  # no summary yet
     configure(c, llm)
     run(c, summary_language="en")

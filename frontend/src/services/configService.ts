@@ -21,7 +21,7 @@ export interface ModelConfig {
   source?: 'settings' | 'env';
 }
 
-export interface LlmSettings {
+interface LlmSettings {
   baseUrl: string | null;
   model: string | null;
   hasApiKey: boolean;
@@ -66,7 +66,7 @@ export interface SttSettings {
 }
 
 /** apiKey omitted or null keeps the stored key, "" deletes it. */
-export interface SaveSttSettings {
+interface SaveSttSettings {
   baseUrl: string;
   apiKey?: string | null;
   language: string;
@@ -80,7 +80,7 @@ export interface SttTestResult {
   message: string;
 }
 
-export interface RecordingPreferences {
+interface RecordingPreferences {
   device_selection_version: [number, number];
   preferred_mic_device: string | null;
   preferred_system_device: string | null;
@@ -90,7 +90,7 @@ export interface RecordingPreferences {
  * Configuration Service
  * Singleton service for managing app configuration
  */
-export class ConfigService {
+class ConfigService {
   async getSttSettings(): Promise<SttSettings> {
     return backendFetch<SttSettings>('/settings/stt');
   }
