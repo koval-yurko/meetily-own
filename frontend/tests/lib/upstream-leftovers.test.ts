@@ -70,3 +70,14 @@ describe('privacy texts and icons match the fork', () => {
     expect(shipped).toEqual([]);
   });
 });
+
+describe('release builds get the PostHog key', () => {
+  // release.yml builds with build.yml; build-macos.yml is the manual build
+  for (const name of ['build.yml', 'build-macos.yml']) {
+    test(`${name} passes POSTHOG_API_KEY and POSTHOG_HOST from secrets`, () => {
+      const wf = readFileSync(join(root, '..', '.github', 'workflows', name), 'utf8');
+      expect(wf).toContain('POSTHOG_API_KEY: ${{ secrets.POSTHOG_API_KEY }}');
+      expect(wf).toContain('POSTHOG_HOST: ${{ secrets.POSTHOG_HOST }}');
+    });
+  }
+});
