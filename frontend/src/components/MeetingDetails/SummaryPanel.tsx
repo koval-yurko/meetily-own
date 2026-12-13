@@ -22,6 +22,9 @@ import {
 } from '@/lib/summary-language-preferences';
 import { hasVisibleSummaryContent } from '@/lib/summary-content';
 
+export const SUMMARY_OUTDATED_TEXT =
+  'The transcript was replaced after this summary was made. Generate the summary again to match the new transcript.';
+
 interface SummaryPanelProps {
   meeting: {
     id: string;
@@ -52,6 +55,8 @@ interface SummaryPanelProps {
   onTemplateSelect: (templateId: string, templateName: string) => void;
   isModelConfigLoading?: boolean;
   onOpenModelSettings?: (openFn: () => void) => void;
+  /** The transcript changed after this summary was made (a re-transcription). */
+  summaryOutdated?: boolean;
 }
 
 export function SummaryPanel({
@@ -80,6 +85,7 @@ export function SummaryPanel({
   onTemplateSelect,
   isModelConfigLoading = false,
   onOpenModelSettings,
+  summaryOutdated = false,
 }: SummaryPanelProps) {
   const [summaryLang, setSummaryLang] = useState<string | null>(null);
   const [summaryLangStorage, setSummaryLangStorage] = useState<SummaryLanguageStorage>('metadata');
@@ -289,6 +295,11 @@ export function SummaryPanel({
       ) : (
         <div className="flex-1 overflow-y-auto overflow-x-auto min-h-0">
           <div className="p-6 w-full">
+            {summaryOutdated && (
+              <div role="status" className="mb-4 bg-amber-50 border border-amber-200 rounded-lg p-3 text-sm text-amber-800">
+                {SUMMARY_OUTDATED_TEXT}
+              </div>
+            )}
             <BlockNoteSummaryView
               ref={summaryRef}
               summaryData={aiSummary}

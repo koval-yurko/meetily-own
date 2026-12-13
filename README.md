@@ -48,9 +48,11 @@ Set the STT gateway and the LLM endpoint in Settings. The API keys are stored in
     <img src="docs/screenshots/settings-summary.png" width="650" alt="Summary settings" />
 </p>
 
-### Import and re-transcribe `Beta`
+### Import and re-transcribe
 
-Import an audio file to make a new meeting, or re-transcribe a recorded meeting with another language. Turn this on in Settings → Beta.
+Import an audio file to make a new meeting: use **Import Audio** in the sidebar, or drop the file on the window. Import is not available while a recording runs.
+
+Re-transcribe a recorded meeting, for example with another language: use **Enhance** above the transcript. The new transcript replaces the old one. If the meeting has a summary, the app tells you to generate it again.
 
 ### Your data stays on your Mac
 

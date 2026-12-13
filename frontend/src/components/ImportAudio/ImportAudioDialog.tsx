@@ -34,6 +34,8 @@ import { useImportAudio, ImportResult } from '@/hooks/useImportAudio';
 import { useRouter } from 'next/navigation';
 import { useSidebar } from '../Sidebar/SidebarProvider';
 import { LANGUAGES } from '@/constants/languages';
+import { useRecordingState } from '@/contexts/RecordingStateContext';
+import { IMPORT_BLOCKED_WHILE_RECORDING } from '@/contexts/ImportDialogContext';
 
 /** The language of Settings → Transcription (the request then sends no language). */
 const SETTINGS_LANGUAGE = 'settings';
@@ -72,6 +74,7 @@ export function ImportAudioDialog({
 }: ImportAudioDialogProps) {
   const router = useRouter();
   const { refetchMeetings } = useSidebar();
+  const { isRecording } = useRecordingState();
   const [title, setTitle] = useState('');
   const [selectedLang, setSelectedLang] = useState(SETTINGS_LANGUAGE);
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -153,7 +156,7 @@ export function ImportAudioDialog({
   };
 
   const handleStartImport = async () => {
-    if (!fileInfo) return;
+    if (!fileInfo || isRecording) return;
 
     await startImport(
       fileInfo.path,
@@ -354,6 +357,12 @@ export function ImportAudioDialog({
             </div>
           )}
 
+          {isRecording && !isProcessing && (
+            <div className="bg-amber-50 border border-amber-200 rounded-lg p-3">
+              <p className="text-sm text-amber-800">{IMPORT_BLOCKED_WHILE_RECORDING}</p>
+            </div>
+          )}
+
           {/* Error display */}
           {error && (
             <div className="bg-red-50 border border-red-200 rounded-lg p-3">
@@ -371,7 +380,7 @@ export function ImportAudioDialog({
               <Button
                 onClick={handleStartImport}
                 className="bg-blue-600 hover:bg-blue-700"
-                disabled={!fileInfo}
+                disabled={!fileInfo || isRecording}
               >
                 <Upload className="h-4 w-4 mr-2" />
                 Import

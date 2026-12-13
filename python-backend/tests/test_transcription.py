@@ -3,6 +3,7 @@ re-transcription (ffmpeg must be on the PATH, as on the dev Mac and the CI runne
 
 import json
 import shutil
+import sqlite3
 import struct
 import wave
 
@@ -249,6 +250,36 @@ def test_retranscription_replaces_the_transcript(client, server, tmp_path):
     assert texts == [(0.0, "batch 0"), (10.0, "batch 1")]
     meta = json.loads((folder / "metadata.json").read_text())
     assert "retranscribed_at" in meta and "detected_summary_language" not in meta
+
+
+def _completed_summary(tmp_path, meeting_id: str) -> None:
+    """A summary finished before now, as summary.py stores it."""
+    with sqlite3.connect(tmp_path / DB_NAME) as db:
+        t = "2026-01-01T10:00:00+00:00"
+        db.execute("INSERT INTO transcript_chunks (meeting_id, transcript_text, model, model_name, created_at)"
+                   " VALUES (?, 'x', 'llm', 'm', ?)", (meeting_id, t))
+        db.execute("INSERT INTO summary_processes (meeting_id, status, created_at, updated_at, start_time, end_time, result)"
+                   " VALUES (?, 'completed', ?, ?, ?, ?, ?)", (meeting_id, t, t, t, t, json.dumps({"markdown": "**Summary**"})))
+
+
+@needs_ffmpeg
+def test_summary_is_outdated_after_a_retranscription(client, server, tmp_path):
+    configure(client, server)
+    folder = tmp_path / "rec"
+    folder.mkdir()
+    tone_wav(folder / "audio.wav", 3.0)
+    client.post("/meetings", json={"meeting_title": "Live", "folder_path": str(folder),
+                                   "transcripts": [{"text": "live", "timestamp": "10:00", "audio_start_time": 0.0}]})
+    meeting_id = client.get("/meetings").json()[0]["id"]
+    _completed_summary(tmp_path, meeting_id)
+    summary = client.get(f"/summaries/{meeting_id}").json()
+    assert summary["status"] == "completed" and summary["outdated"] is False  # live rows: clock time, no hint
+    client.post("/retranscriptions", json={"meeting_id": meeting_id})
+    assert job_events(client, meeting_id)[-1]["type"] == "complete"
+    assert client.get(f"/summaries/{meeting_id}").json()["outdated"] is True
+    with sqlite3.connect(tmp_path / DB_NAME) as db:  # a summary generated after it: up to date again
+        db.execute("UPDATE summary_processes SET end_time = ? WHERE meeting_id = ?", ("2999-01-01T00:00:00+00:00", meeting_id))
+    assert client.get(f"/summaries/{meeting_id}").json()["outdated"] is False
 
 
 @needs_ffmpeg

@@ -94,6 +94,8 @@ export interface SummaryProcessResponse {
   end: string | null;
   data: unknown | null;
   error: string | null;
+  /** The transcript was written after the summary (a re-transcription). */
+  outdated?: boolean;
   /** Sent by the summary event stream while the job runs. */
   progress?: SummaryProgress;
 }

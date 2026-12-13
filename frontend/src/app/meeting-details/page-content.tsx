@@ -99,6 +99,16 @@ export default function PageContent({
     onOpenModelSettings: handleOpenModelSettings,
   });
 
+  // A re-transcription replaces the transcript: the summary no longer matches until it is generated again.
+  const [summaryOutdated, setSummaryOutdated] = useState(!!initialSummary?.outdated);
+  useEffect(() => {
+    if (['processing', 'summarizing', 'regenerating'].includes(summaryGeneration.summaryStatus)) setSummaryOutdated(false);
+  }, [summaryGeneration.summaryStatus]);
+  const handleRetranscribed = async () => {
+    await onRefetchTranscripts?.();
+    setSummaryOutdated(!!meetingData.aiSummary);
+  };
+
   const copyOperations = useCopyOperations({
     meeting,
     transcripts: meetingData.transcripts,
@@ -187,7 +197,7 @@ export default function PageContent({
               onLoadMore={onLoadMore}
               meetingId={meeting.id}
               meetingFolderPath={meeting.folder_path}
-              onRefetchTranscripts={onRefetchTranscripts}
+              onRefetchTranscripts={handleRetranscribed}
             />
           }
           summary={
@@ -217,6 +227,7 @@ export default function PageContent({
               onTemplateSelect={templates.handleTemplateSelection}
               isModelConfigLoading={isModelConfigLoading}
               onOpenModelSettings={handleRegisterModalOpen}
+              summaryOutdated={summaryOutdated}
             />
           }
         />
