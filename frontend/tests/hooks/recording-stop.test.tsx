@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, expect, mock, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, expect, mock, test } from 'bun:test';
 import { act, create } from 'react-test-renderer';
 const paths = ['sonner', 'next/navigation', '@tauri-apps/api/core', '@tauri-apps/api/event',
   '../../src/hooks/meeting-details/useSummaryGeneration', '../../src/contexts/ConfigContext', '../../src/contexts/TranscriptContext',
@@ -10,12 +10,11 @@ const hadWindow = 'window' in globalThis;
 const originalSessionStorage = globalThis.sessionStorage;
 const originalLocation = (globalThis as { location?: unknown }).location;
 const originalSetTimeout = globalThis.setTimeout;
+const originalConsoleError = console.error;
 afterAll(() => {
   for (const [path, exports] of originals) mock.module(path, () => exports);
   if (!hadWindow) delete (globalThis as { window?: unknown }).window;
   globalThis.sessionStorage = originalSessionStorage;
-  (globalThis as { location?: unknown }).location = originalLocation;
-  globalThis.setTimeout = originalSetTimeout;
 });
 
 const data = new Map<string, string>();
@@ -25,9 +24,6 @@ globalThis.sessionStorage = {
   removeItem: (key: string) => void data.delete(key),
 } as Storage;
 if (!hadWindow) (globalThis as { window?: unknown }).window = globalThis;
-(globalThis as { location?: unknown }).location = { pathname: '/settings' };
-// The stop waits seconds for late transcripts: run every timer at once.
-globalThis.setTimeout = ((fn: () => void) => { fn(); return 0; }) as unknown as typeof setTimeout;
 
 const invoke = mock(async (_cmd: string, _args?: unknown) => {});
 const push = mock((_path: string) => {});
@@ -85,15 +81,27 @@ async function stopDetectedRecording() {
 }
 const savedReports = () => invoke.mock.calls.filter(c => c[0] === 'detected_meeting_saved').map(c => c[1]);
 
+// Both tests throw on purpose: the hook's console.error is expected, and silenced.
+const consoleError = mock((..._args: unknown[]) => {});
 beforeEach(() => {
-  data.clear(); invoke.mockClear(); push.mockClear(); warningThrows = false; markSavedThrows = false;
+  data.clear(); invoke.mockClear(); push.mockClear(); consoleError.mockClear(); warningThrows = false; markSavedThrows = false;
   delete (globalThis as { __meetilySavesInProgress?: number }).__meetilySavesInProgress;
+  (globalThis as { location?: unknown }).location = { pathname: '/settings' };
+  // The stop waits seconds for late transcripts: run every timer at once.
+  globalThis.setTimeout = ((fn: () => void) => { fn(); return 0; }) as unknown as typeof setTimeout;
+  console.error = consoleError;
+});
+afterEach(() => {
+  (globalThis as { location?: unknown }).location = originalLocation;
+  globalThis.setTimeout = originalSetTimeout;
+  console.error = originalConsoleError;
 });
 
 test('a step that fails after the save still reports the saved meeting to the end window', async () => {
   warningThrows = true;
   await stopDetectedRecording();
   expect(savedReports()).toEqual([{ meetingId: 'm1', folderPath: '/rec/zoom', title: 'Zoom call' }]);
+  expect(consoleError).toHaveBeenCalled();
 });
 
 test('a start that waited for a save on another page opens `/` even when a step after the save failed', async () => {
@@ -102,4 +110,5 @@ test('a start that waited for a save on another page opens `/` even when a step 
   await stopDetectedRecording();
   expect(push.mock.calls).toEqual([['/']]);
   expect((globalThis as { __meetilySavesInProgress?: number }).__meetilySavesInProgress).toBe(0);
+  expect(consoleError).toHaveBeenCalled();
 });

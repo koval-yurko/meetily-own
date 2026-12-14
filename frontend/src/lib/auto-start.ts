@@ -80,13 +80,16 @@ export function afterRecordingSaved(
   storage: Storage, saves: SaveMarks, autoSummary: boolean, pathname: string,
   openMeeting: () => void, requestSummary: () => void, openHome: () => void,
 ): void {
-  if (storage.getItem(AUTO_START_KEYS.flag) !== 'true') {
-    openMeeting();
-  } else {
-    if (autoSummary) requestSummary();
-    openPendingStart(storage, pathname, openHome);
+  try {
+    if (storage.getItem(AUTO_START_KEYS.flag) !== 'true') {
+      openMeeting();
+    } else {
+      if (autoSummary) requestSummary();
+      openPendingStart(storage, pathname, openHome);
+    }
+  } finally {
+    endSave(saves); // a throwing step must not block later starts for the window's life
   }
-  endSave(saves);
 }
 
 /** The end of a stop: without a scheduled afterRecordingSaved (nothing saved, or a later step threw) it ends the mark and opens a waiting start. */

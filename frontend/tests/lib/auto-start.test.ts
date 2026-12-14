@@ -152,3 +152,14 @@ test('a failure after the meeting was saved does not say the save failed', () =>
   });
   expect(saveFailureNotice(null, 'db down')).toEqual({ title: 'Failed to save meeting', description: 'db down' });
 });
+
+test('the save mark ends even when the post-save step throws', () => {
+  for (const pending of [false, true]) {
+    const s = memoryStorage();
+    if (pending) s.setItem('autoStartRecording', 'true');
+    const saves = { __meetilySavesInProgress: 1 };
+    const fail = () => { throw new Error('navigation failed'); };
+    expect(() => afterRecordingSaved(s, saves, false, '/settings', fail, () => {}, fail)).toThrow('navigation failed');
+    expect(saves.__meetilySavesInProgress).toBe(0);
+  }
+});
