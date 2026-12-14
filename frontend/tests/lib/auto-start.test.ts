@@ -4,7 +4,7 @@ const originals = await Promise.all(['@tauri-apps/api/core'].map(async path =>
 afterAll(() => { for (const [path, exports] of originals) mock.module(path, () => exports); });
 const invoke = mock(async (_cmd: string) => {});
 mock.module('@tauri-apps/api/core', () => ({ invoke }));
-const { afterRecordingSaved, canAutoStart, detectedSaveReport, markDetectedRecording, reportAutoStartFailure, takeAutoStartRequest, takeDetectedRecording } =
+const { afterRecordingSaved, canAutoStart, detectedSaveReport, markDetectedRecording, openPendingStart, reportAutoStartFailure, takeAutoStartRequest, takeDetectedRecording } =
   await import('../../src/lib/auto-start');
 const { RecordingStatus } = await import('../../src/contexts/RecordingStateContext');
 
@@ -76,16 +76,29 @@ test('a failed detected start shows a system notification, not an alert', async 
   }
 });
 
-test('after a save the meeting opens, or with a start pending the auto-summary is requested here', () => {
-  for (const [pending, autoSummary, expected] of [
-    [false, true, ['open']],
-    [true, true, ['summary']],
-    [true, false, []],
+test('after a save the meeting opens, or with a start pending the auto-summary is requested here and `/` opens', () => {
+  for (const [pending, autoSummary, pathname, expected] of [
+    [false, true, '/', ['open']],
+    [false, true, '/settings', ['open']],
+    [true, true, '/', ['summary']],
+    [true, false, '/', []],
+    [true, true, '/meeting-details', ['summary', 'home']],
+    [true, false, '/settings', ['home']],
   ] as const) {
     const s = memoryStorage();
     if (pending) s.setItem('autoStartRecording', 'true');
     const done: string[] = [];
-    afterRecordingSaved(s, autoSummary, () => done.push('open'), () => done.push('summary'));
+    afterRecordingSaved(s, autoSummary, pathname, () => done.push('open'), () => done.push('summary'), () => done.push('home'));
+    expect(done).toEqual([...expected]);
+  }
+});
+
+test('a start that waited for a failed save opens `/` only from another page', () => {
+  for (const [pending, pathname, expected] of [[true, '/settings', ['home']], [true, '/', []], [false, '/settings', []]] as const) {
+    const s = memoryStorage();
+    if (pending) s.setItem('autoStartRecording', 'true');
+    const done: string[] = [];
+    openPendingStart(s, pathname, () => done.push('home'));
     expect(done).toEqual([...expected]);
   }
 });

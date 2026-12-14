@@ -3,7 +3,7 @@ import { useRouter } from 'next/navigation';
 import { TRANSCRIPTION_UNAVAILABLE_KEY } from '@/hooks/useModalState';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { afterRecordingSaved, detectedSaveReport, takeDetectedRecording } from '@/lib/auto-start';
+import { afterRecordingSaved, detectedSaveReport, openPendingStart, takeDetectedRecording } from '@/lib/auto-start';
 import { requestAutoSummary } from '@/hooks/meeting-details/useSummaryGeneration';
 import { useConfig } from '@/contexts/ConfigContext';
 import { toast } from 'sonner';
@@ -134,6 +134,8 @@ export function useRecordingStop(
       return;
     }
     stopInProgressRef.current = true;
+    // A start requested now must not reload the page and abort this save (recording_control.rs).
+    (window as any).__meetilySaveInProgress = true;
 
     // The detected mark lives for one recording only: read it once here.
     const detected = takeDetectedRecording(sessionStorage);
@@ -357,8 +359,10 @@ export function useRecordingStop(
             afterRecordingSaved(
               sessionStorage,
               isAutoSummary,
+              window.location.pathname,
               () => router.push(`/meeting-details?id=${meetingId}&source=recording${detailsQuery}`),
               () => void requestAutoSummary(meetingId).catch(e => console.warn('Auto-summary request failed:', e)),
+              () => router.push('/'),
             );
             clearTranscripts()
             Analytics.trackPageView('meeting_details');
@@ -442,6 +446,9 @@ export function useRecordingStop(
     } finally {
       // Always reset the guard flag when done
       stopInProgressRef.current = false;
+      (window as any).__meetilySaveInProgress = false;
+      // Nothing saved, so afterRecordingSaved will not run: a start that waited for this save opens `/` now.
+      if (!savedMeetingId) openPendingStart(sessionStorage, window.location.pathname, () => router.push('/'));
       // Detected recording not reported yet: tell native the saved meeting, or that none was saved so it can keep the audio.
       await reportDetectedSave(
         detectedSaveReport(savedMeetingId, null),

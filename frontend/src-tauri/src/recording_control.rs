@@ -5,6 +5,7 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 /// JS run in the main webview: set the auto-start keys, then navigate to `/`.
 /// Already on `/`: an event starts it instead, since a reload would abort a save still running there (useRecordingStart.ts).
+/// On another page during a save it only sets the keys: the save opens `/` when done (useRecordingStop.ts).
 fn auto_start_script(title: Option<&str>, detected: bool) -> String {
     let mut js = String::from("sessionStorage.setItem('autoStartRecording', 'true');");
     if let Some(title) = title {
@@ -15,7 +16,7 @@ fn auto_start_script(title: Option<&str>, detected: bool) -> String {
     if detected {
         js.push_str("sessionStorage.setItem('autoStartDetected', 'true');");
     }
-    js.push_str("if (window.location.pathname === '/') window.dispatchEvent(new Event('meetily-auto-start')); else window.location.assign('/');");
+    js.push_str("if (window.location.pathname === '/') window.dispatchEvent(new Event('meetily-auto-start')); else if (!window.__meetilySaveInProgress) window.location.assign('/');");
     js
 }
 
@@ -103,6 +104,13 @@ mod tests {
         assert!(!auto_start_script(None, false).contains("autoStartMeetingTitle"));
         // On `/` the page is not reloaded: the save of the previous recording keeps running.
         assert!(js.contains("dispatchEvent(new Event('meetily-auto-start'))"));
+    }
+
+    #[test]
+    fn another_page_is_not_left_while_a_save_runs_there() {
+        let js = auto_start_script(None, true);
+        assert!(js.contains("else if (!window.__meetilySaveInProgress) window.location.assign('/');"));
+        assert_eq!(js.matches("location.assign").count(), 1);
     }
 
     #[test]

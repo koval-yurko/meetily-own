@@ -48,11 +48,20 @@ export async function reportAutoStartFailure(detected: boolean, errorMsg: string
   }
 }
 
+/** A start requested during a save on another page waited for it (recording_control.rs): open `/`, where it runs. */
+export function openPendingStart(storage: Storage, pathname: string, openHome: () => void): void {
+  if (storage.getItem(AUTO_START_KEYS.flag) === 'true' && pathname !== '/') openHome();
+}
+
 /**
- * After a save, the meeting page opens (and auto-summarizes). A start requested during the save waits on `/`,
- * so the window stays there and the auto-summary is requested from here.
+ * After a save, the meeting page opens (and auto-summarizes). A start requested during the save runs on `/`,
+ * so the window goes or stays there and the auto-summary is requested from here.
  */
-export function afterRecordingSaved(storage: Storage, autoSummary: boolean, openMeeting: () => void, requestSummary: () => void): void {
-  if (storage.getItem(AUTO_START_KEYS.flag) !== 'true') openMeeting();
-  else if (autoSummary) requestSummary();
+export function afterRecordingSaved(
+  storage: Storage, autoSummary: boolean, pathname: string,
+  openMeeting: () => void, requestSummary: () => void, openHome: () => void,
+): void {
+  if (storage.getItem(AUTO_START_KEYS.flag) !== 'true') return openMeeting();
+  if (autoSummary) requestSummary();
+  openPendingStart(storage, pathname, openHome);
 }
