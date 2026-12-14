@@ -44,6 +44,7 @@ pub mod constants;
 pub mod import;
 
 // Meeting detection: call state machine and browser meeting URL matcher
+pub mod detection_flow;
 pub mod meeting_detection;
 
 pub use devices::{
