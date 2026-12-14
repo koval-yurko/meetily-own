@@ -1,0 +1,187 @@
+"use client";
+
+import { useEffect, useRef, useState } from 'react';
+import { Loader2, Play, Square, Users } from 'lucide-react';
+import { toast } from 'sonner';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '../ui/dialog';
+import { Button } from '../ui/button';
+import { Input } from '../ui/input';
+import { backendFetch, backendResponse, jsonBody } from '@/services/backendService';
+
+interface Speaker {
+  label: string;
+  name: string;
+  segments: number;
+  sample: { start: number; end: number } | null;
+}
+
+interface SpeakersResponse {
+  has_audio: boolean;
+  speakers: Speaker[];
+}
+
+interface NameSpeakersDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  meetingId: string;
+  onChanged: () => Promise<void> | void;
+}
+
+/** label -> name; a name equal to the label means "no name". */
+type Names = Record<string, string>;
+
+const namesOf = (speakers: Speaker[]): Names => Object.fromEntries(speakers.map(s => [s.label, s.name]));
+
+/** Gives names to the speaker labels of a meeting ("Me", "Others", "Speaker N"), with a short audio sample of each. */
+export function NameSpeakersDialog({ open, onOpenChange, meetingId, onChanged }: NameSpeakersDialogProps) {
+  const [data, setData] = useState<SpeakersResponse | null>(null);
+  const [names, setNames] = useState<Names>({});
+  const [saving, setSaving] = useState(false);
+  const [playing, setPlaying] = useState<string | null>(null);
+  const audio = useRef<HTMLAudioElement | null>(null);
+  const path = `/meetings/${encodeURIComponent(meetingId)}/speakers`;
+
+  const stop = () => {
+    if (audio.current) {
+      audio.current.pause();
+      URL.revokeObjectURL(audio.current.src);
+      audio.current = null;
+    }
+    setPlaying(null);
+  };
+
+  useEffect(() => {
+    if (!open) {
+      stop();
+      return;
+    }
+    setData(null);
+    backendFetch<SpeakersResponse>(path)
+      .then(result => {
+        setData(result);
+        setNames(namesOf(result.speakers));
+      })
+      .catch(error => {
+        toast.error(`Could not load the speakers: ${error instanceof Error ? error.message : error}`);
+        onOpenChange(false);
+      });
+  }, [open, path]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => stop, []);
+
+  const play = async (speaker: Speaker) => {
+    stop();
+    if (!speaker.sample) return;
+    setPlaying(speaker.label);
+    try {
+      const { start, end } = speaker.sample;
+      const response = await backendResponse(`${path}/clip?start=${start}&end=${end}`, {});
+      const player = new Audio(URL.createObjectURL(await response.blob()));
+      audio.current = player;
+      player.onended = stop;
+      await player.play();
+    } catch (error) {
+      stop();
+      toast.error(`Could not play the sample: ${error instanceof Error ? error.message : error}`);
+    }
+  };
+
+  const save = async (next: Names) => {
+    const response = await backendFetch<SpeakersResponse>(path, jsonBody('PUT', { names: next }));
+    await onChanged();
+    return response;
+  };
+
+  const handleSave = async () => {
+    if (!data) return;
+    const previous = namesOf(data.speakers);
+    setSaving(true);
+    try {
+      await save(names);
+      onOpenChange(false);
+      toast.success('Speaker names saved', {
+        duration: 10_000, // time to press Undo
+        action: {
+          label: 'Undo',
+          onClick: () => {
+            save(previous).catch(error => toast.error(`Undo failed: ${error instanceof Error ? error.message : error}`));
+          },
+        },
+      });
+    } catch (error) {
+      toast.error(`Could not save the names: ${error instanceof Error ? error.message : error}`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-[480px]">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <Users className="h-5 w-5" />
+            Name Speakers
+          </DialogTitle>
+          <DialogDescription>
+            Play a sample of each speaker and type a name. Several speakers can have the same name.
+          </DialogDescription>
+        </DialogHeader>
+
+        {!data ? (
+          <div className="flex justify-center py-6"><Loader2 className="h-5 w-5 animate-spin text-gray-400" /></div>
+        ) : data.speakers.length === 0 ? (
+          <p className="text-sm text-gray-600 py-2">
+            This transcript has no speakers. New recordings mark your own voice as &quot;Me&quot;. For other speakers,
+            turn on &quot;Speakers in imports and re-transcriptions&quot; in Settings → Transcription and use Enhance.
+          </p>
+        ) : (
+          <div className="space-y-3 max-h-[50vh] overflow-y-auto py-1">
+            {data.speakers.map(speaker => (
+              <div key={speaker.label} className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="shrink-0"
+                  disabled={!data.has_audio || !speaker.sample}
+                  onClick={() => (playing === speaker.label ? stop() : play(speaker))}
+                  title={!data.has_audio ? 'This meeting has no audio file' : playing === speaker.label ? 'Stop' : 'Play a sample'}
+                  aria-label={`${playing === speaker.label ? 'Stop' : 'Play'} the sample of ${speaker.label}`}
+                >
+                  {playing === speaker.label ? <Square className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+                </Button>
+                <div className="w-28 shrink-0">
+                  <p className="text-sm font-medium text-gray-800">{speaker.label}</p>
+                  <p className="text-xs text-gray-500">{speaker.segments} {speaker.segments === 1 ? 'line' : 'lines'}</p>
+                </div>
+                <Input
+                  value={names[speaker.label] === speaker.label ? '' : names[speaker.label] ?? ''}
+                  placeholder={speaker.label}
+                  maxLength={100}
+                  aria-label={`Name of ${speaker.label}`}
+                  onChange={e => setNames(prev => ({ ...prev, [speaker.label]: e.target.value }))}
+                />
+              </div>
+            ))}
+          </div>
+        )}
+
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
+          <Button onClick={handleSave} disabled={!data || data.speakers.length === 0 || saving}>
+            {saving && <Loader2 className="h-4 w-4 animate-spin mr-2" />}
+            Save
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

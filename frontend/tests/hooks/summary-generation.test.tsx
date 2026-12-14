@@ -34,7 +34,7 @@ const invoke = mock(async (command: string): Promise<unknown> => {
 mock.module('@tauri-apps/api/core', () => ({ invoke }));
 const backendFetch = mock(async (path: string, _init?: RequestInit): Promise<unknown> => {
   if (path === '/meetings') return [];
-  if (/^\/meetings\/[^/]+\/transcripts/.test(path)) return { transcripts: [{ text: 'Meeting transcript', timestamp: '00:00' }], total_count: 1 };
+  if (/^\/meetings\/[^/]+\/transcripts/.test(path)) return { transcripts: [{ text: 'Meeting transcript', timestamp: '00:00', speaker: 'Me', speaker_name: 'Anna' }], total_count: 1 };
   if (path === '/summaries') return startProcess();
   if (/^\/summaries\/[^/]+\/cancel$/.test(path)) return { cancelled: true };
   const summary = path.match(/^\/summaries\/([^/]+)$/);
@@ -278,7 +278,7 @@ describe('summary state restored when returning to a meeting', () => {
     await act(async () => state.handleGenerateSummary('Focus on risks'));
     const [, init] = backendFetch.mock.calls.find(([path]) => path === '/summaries')!;
     expect(JSON.parse(String(init!.body))).toEqual({
-      meeting_id: 'meeting-a', text: '00:00 Meeting transcript', template_id: 'daily_standup',
+      meeting_id: 'meeting-a', text: '00:00 Anna: Meeting transcript', template_id: 'daily_standup',
       custom_prompt: 'Focus on risks', summary_language: 'en',
     });
     expect(state.summaryStatus).toBe('processing');

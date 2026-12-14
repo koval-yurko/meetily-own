@@ -80,6 +80,8 @@ The mixed audio has two consumers with different requirements:
 - **Recording:** mixed audio is sent to [recording_saver.rs](../frontend/src-tauri/src/audio/recording_saver.rs), which uses incremental saving and tracks recording metadata and transcript segments.
 - **Transcription:** [vad.rs](../frontend/src-tauri/src/audio/vad.rs) selects speech segments and resamples them for the transcription bridge. Silence filtering must not remove audio from the recording output.
 
+Before the mix, the pipeline also keeps the loudness of each track per 20 ms frame ([mic_activity.rs](../frontend/src-tauri/src/audio/mic_activity.rs)). At stop, the saver writes the times when the microphone was active to `mic_activity.json` in the recording folder. It changes neither audio output.
+
 The input-processing target is 48 kHz; VAD-selected transcription segments are sent at 16 kHz. Timing and buffering settings belong to the implementation, so inspect the current code rather than assuming a fixed mixing-window duration. During shutdown, the pipeline drains its channel and flushes remaining speech before completing.
 
 For audio changes, start in the relevant subsystem:
@@ -97,6 +99,7 @@ The app has no local speech or language models. The Python sidecar calls externa
 - **Live transcription:** the bridge sends each VAD speech chunk to the sidecar over `WS /transcribe`. The sidecar streams it to the STT service. The bridge emits each final segment as the `transcript-update` event.
 - **STT errors:** the bridge emits `transcription-unavailable`. The recording continues.
 - **Re-transcription and import:** the sidecar runs these as batch jobs ([transcription_jobs.py](../python-backend/src/meetily_backend/transcription_jobs.py)). Rust only opens the file dialog and validates the file ([import.rs](../frontend/src-tauri/src/audio/import.rs)).
+- **Speakers:** the sidecar labels each saved segment ([speakers.py](../python-backend/src/meetily_backend/speakers.py)). A segment that is at least half inside the `mic_activity.json` times is "Me". Other segments get the batch diarization label ("Speaker N", only with diarize on), else "Others". Live STT has no diarization. The user names the labels per meeting in the Name Speakers dialog (`meetings.speaker_names`); the names show in the transcript, the export and the summary input.
 - **Summaries:** the sidecar sends the transcript to an OpenAI-compatible LLM ([summary.py](../python-backend/src/meetily_backend/summary.py), [llm.py](../python-backend/src/meetily_backend/llm.py)).
 
 The STT and LLM endpoints are set in Settings. See [model-interfaces.md](architecture/model-interfaces.md) for the protocols. See the [build instructions](BUILDING.md) for setup.

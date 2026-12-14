@@ -21,6 +21,7 @@ pub mod recording_commands;
 pub mod recording_preferences;
 pub mod recording_folder;
 pub mod recording_saver;
+pub mod mic_activity;  // microphone-activity intervals for own-voice labels
 pub mod incremental_saver;  // NEW: Incremental audio saving with checkpoints
 pub mod simple_level_monitor;
 pub mod buffer_pool;

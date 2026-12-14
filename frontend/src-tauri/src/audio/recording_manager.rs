@@ -251,6 +251,8 @@ impl RecordingManager {
             ("No System Audio".to_string(), super::device_detection::InputDeviceKind::Unknown)
         };
 
+        let mic_activity = Arc::new(std::sync::Mutex::new(super::mic_activity::MicActivity::new(48000)));
+
         // Start the audio processing pipeline with FFmpeg adaptive mixer
         // Pipeline will: 1) Mix mic+system audio with adaptive buffering, 2) Send mixed to recording_sender,
         // 3) Apply VAD and send speech segments to transcription
@@ -264,12 +266,14 @@ impl RecordingManager {
             mic_kind,
             sys_name,
             sys_kind,
+            Some(mic_activity.clone()),
         ) {
             self.state.stop_recording();
             return Err(RecordingStartError::TranscriptionRuntime(error));
         }
 
         self.recording_saver.start_accumulation(auto_save, recording_receiver);
+        self.recording_saver.set_mic_activity(mic_activity);
         self.recording_saver.set_device_info(
             microphone_device.as_ref().map(|d| d.name.clone()),
             system_device.as_ref().map(|d| d.name.clone())

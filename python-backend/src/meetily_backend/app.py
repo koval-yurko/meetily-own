@@ -13,6 +13,7 @@ from . import (
     llm_settings,
     meetings,
     settings,
+    speakers,
     stt_settings,
     summary,
     summary_language,
@@ -72,6 +73,7 @@ def create_app(token: str, data_dir: Path | None = None, ffmpeg_path: Path | Non
 
     app.include_router(database_setup.router)
     app.include_router(meetings.router)
+    app.include_router(speakers.router)
     app.include_router(settings.router)
     app.include_router(llm_settings.router)
     app.include_router(summary.router)

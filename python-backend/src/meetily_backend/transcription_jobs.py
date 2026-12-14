@@ -25,6 +25,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
+from . import speakers
 from .db import now, transaction
 from .deps import get_db
 from .stt import BatchSTT, SttError, SttSegment
@@ -146,27 +147,32 @@ async def transcribe_audio(job: Job, ffmpeg: str, source: Path, cfg, batch: Batc
         parts = await split_to_wav_parts(ffmpeg, source, Path(tmp))
         duration = parts[-1][1] + parts[-1][2]
         segments: list[SttSegment] = []
+        numbers: dict[tuple[int, str], str] = {}
         for i, (path, offset, _) in enumerate(parts):
             percent = start + 5 + (end - start - 5) * i // len(parts)
             job.progress("transcribing", percent, f"Transcribing part {i + 1} of {len(parts)}...")
             for s in await batch.transcribe_file(path, cfg):
-                segments.append(SttSegment(s.text, s.start_s + offset, s.end_s + offset, s.confidence, s.speaker))
+                # shortcut: each part has its own diarization, so a person gets a new number in every 10-minute
+                # part; the user joins them by giving the same name. Match voices across parts if that is too noisy.
+                speaker = numbers.setdefault((i, s.speaker), f"Speaker {len(numbers) + 1}") if s.speaker else None
+                segments.append(SttSegment(s.text, s.start_s + offset, s.end_s + offset, s.confidence, speaker))
     log.info("Batch transcription: %d parts, %.0f s, %d segments", len(parts), duration, len(segments))
     return segments, duration
 
 
-def _rows(segments: list[SttSegment]) -> list[dict]:
+def _rows(segments: list[SttSegment], mic_intervals: list[tuple[float, float]] | None = None) -> list[dict]:
     stamp = now()
     return [{"id": f"transcript-{uuid.uuid4()}", "text": s.text, "timestamp": stamp, "audio_start_time": s.start_s,
-             "audio_end_time": s.end_s, "duration": s.end_s - s.start_s} for s in segments]
+             "audio_end_time": s.end_s, "duration": s.end_s - s.start_s,
+             "speaker": speakers.label(s.start_s, s.end_s, s.speaker, mic_intervals)} for s in segments]
 
 
 def _insert_transcripts(db, meeting_id: str, rows: list[dict]) -> None:
     db.executemany(
-        "INSERT INTO transcripts (id, meeting_id, transcript, timestamp, audio_start_time, audio_end_time, duration)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?)",
-        [(r["id"], meeting_id, r["text"], r["timestamp"], r["audio_start_time"], r["audio_end_time"], r["duration"])
-         for r in rows],
+        "INSERT INTO transcripts (id, meeting_id, transcript, timestamp, audio_start_time, audio_end_time, duration, speaker)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        [(r["id"], meeting_id, r["text"], r["timestamp"], r["audio_start_time"], r["audio_end_time"], r["duration"],
+          r["speaker"]) for r in rows],
     )
 
 
@@ -310,13 +316,16 @@ async def start_retranscription(body: RetranscribeRequest, request: Request, db=
     async def work(job: Job) -> dict:
         segments, duration = await transcribe_audio(job, ffmpeg, audio, cfg, jobs.batch, 5, 80)
         job.progress("saving", 80, "Saving transcripts...")
-        rows = _rows(segments)
+        rows = _rows(segments, speakers.load_mic_intervals(folder))
         conn = jobs.db.connect()
         try:
+            # New diarization numbers belong to other voices: keep only the names of "Me" and "Others".
+            kept = {k: v for k, v in speakers.load_names(conn, meeting_id).items() if k in (speakers.ME, speakers.OTHERS)}
             with transaction(conn):  # the old transcript stays when anything fails
                 conn.execute("DELETE FROM transcripts WHERE meeting_id = ?", (meeting_id,))
                 _insert_transcripts(conn, meeting_id, rows)
-                conn.execute("UPDATE meetings SET updated_at = ? WHERE id = ?", (now(), meeting_id))
+                conn.execute("UPDATE meetings SET updated_at = ?, speaker_names = ? WHERE id = ?",
+                             (now(), json.dumps(kept) if kept else None, meeting_id))
         finally:
             conn.close()
         job.progress("saving", 90, "Writing transcript files...")

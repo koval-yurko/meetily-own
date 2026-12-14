@@ -10,6 +10,8 @@ export interface Transcript {
   audio_start_time?: number; // Seconds from recording start (e.g., 125.3)
   audio_end_time?: number;   // Seconds from recording start (e.g., 128.6)
   duration?: number;          // Segment duration in seconds (e.g., 3.3)
+  speaker?: string;           // Speaker label: "Me", "Others" or "Speaker N" (saved meetings only)
+  speaker_name?: string;      // The label, or the name the user gave it in Name Speakers
 }
 
 export interface TranscriptUpdate {
@@ -129,4 +131,5 @@ export interface TranscriptSegmentData {
   endTime?: number; // audio_end_time in seconds
   text: string;
   confidence?: number;
+  speaker?: string; // display name of the speaker
 }

@@ -24,7 +24,7 @@ async function errorMessage(response: Response): Promise<string> {
 }
 
 /** Sends a request to the Python backend sidecar with its bearer token; throws an Error with the backend's message. */
-async function backendResponse(path: string, init: RequestInit): Promise<Response> {
+export async function backendResponse(path: string, init: RequestInit): Promise<Response> {
   for (let attempt = 0; ; attempt++) {
     backend ??= invoke<BackendUrl>('get_backend_url');
     let response: Response;

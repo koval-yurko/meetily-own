@@ -1,0 +1,154 @@
+"""Speaker labels ("Me" from mic_activity.json, "Speaker N" from diarization, "Others") and speaker names."""
+# ruff: noqa: F811 (the tests take the fixtures imported from test_transcription as arguments)
+
+import json
+
+import pytest
+from fakes.fake_stt_server import GOOD_KEY
+from test_transcription import client, job_events, needs_ffmpeg, reset, server, tone_wav  # noqa: F401 (fixtures)
+
+from meetily_backend import speakers, transcription_jobs
+
+
+def configure(c, server, diarize=False):
+    r = c.put("/settings/stt", json={"baseUrl": server.url, "apiKey": GOOD_KEY, "language": "en", "diarize": diarize})
+    assert r.status_code == 200, r.text
+
+
+def recording(tmp_path, intervals=None, seconds=None):
+    folder = tmp_path / "rec"
+    folder.mkdir()
+    if intervals is not None:
+        (folder / "mic_activity.json").write_text(json.dumps({"frame_ms": 20, "intervals": intervals}))
+    if seconds:
+        tone_wav(folder / "audio.wav", seconds)
+    return folder
+
+
+def live_meeting(c, folder, times):
+    segments = [{"text": f"t{i}", "timestamp": "10:00", "audio_start_time": a, "audio_end_time": b}
+                for i, (a, b) in enumerate(times)]
+    c.post("/meetings", json={"meeting_title": "Live", "folder_path": str(folder) if folder else None, "transcripts": segments})
+    return c.get("/meetings").json()[0]["id"]
+
+
+def transcript(c, meeting_id):
+    rows = c.get(f"/meetings/{meeting_id}/transcripts", params={"limit": 100}).json()["transcripts"]
+    return [(r["text"], r.get("speaker"), r.get("speaker_name")) for r in rows]
+
+
+# --- labels ------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize(("start", "end", "diarized", "intervals", "expected"), [
+    (0.0, 4.0, None, [(1.0, 3.0)], "Me"),  # half of the segment: own voice
+    (0.0, 4.0, "Speaker 1", [(1.0, 2.9)], "Speaker 1"),  # less than half: the diarization label
+    (0.0, 4.0, None, [(0.0, 1.0), (3.0, 3.5)], "Others"),
+    (0.0, 4.0, None, [], "Others"),  # the microphone was silent the whole time
+    (2.0, 2.0, None, [(1.0, 3.0)], "Me"),  # a segment without length: its time is in an interval
+    (0.0, 4.0, "Speaker 2", None, "Speaker 2"),  # no microphone data (import)
+    (0.0, 4.0, None, None, None),
+    (None, None, None, [(0.0, 9.0)], "Others"),  # no audio times: no own-voice match
+])
+def test_label(start, end, diarized, intervals, expected):
+    assert speakers.label(start, end, diarized, intervals) == expected
+
+
+def test_load_mic_intervals(tmp_path):
+    assert speakers.load_mic_intervals(None) is None
+    assert speakers.load_mic_intervals(tmp_path) is None
+    (tmp_path / "mic_activity.json").write_text("{not json")
+    assert speakers.load_mic_intervals(tmp_path) is None
+    (tmp_path / "mic_activity.json").write_text(json.dumps({"intervals": [[0.5, 1.25]]}))
+    assert speakers.load_mic_intervals(tmp_path) == [(0.5, 1.25)]
+
+
+# --- live recordings ---------------------------------------------------------------------------
+
+def test_live_meeting_gets_me_and_others(client, tmp_path):
+    folder = recording(tmp_path, [[0.0, 5.0]])
+    meeting_id = live_meeting(client, folder, [(0.0, 4.0), (6.0, 10.0)])
+    assert transcript(client, meeting_id) == [("t0", "Me", "Me"), ("t1", "Others", "Others")]
+
+
+def test_live_meeting_without_mic_data_has_no_labels(client):
+    meeting_id = live_meeting(client, None, [(0.0, 4.0)])
+    assert transcript(client, meeting_id) == [("t0", None, None)]
+    assert client.get(f"/meetings/{meeting_id}/speakers").json() == {"has_audio": False, "speakers": []}
+
+
+def test_names_show_in_transcript_and_export(client, tmp_path):
+    folder = recording(tmp_path, [[0.0, 5.0]])
+    meeting_id = live_meeting(client, folder, [(0.0, 4.0), (6.0, 10.0), (11.0, 20.0)])
+    r = client.put(f"/meetings/{meeting_id}/speakers", json={"names": {"Me": " Yurii ", "Others": "Team"}})
+    assert r.status_code == 200, r.text
+    assert [(s["label"], s["name"], s["segments"]) for s in r.json()["speakers"]] == [("Me", "Yurii", 1), ("Others", "Team", 2)]
+    assert transcript(client, meeting_id)[0] == ("t0", "Me", "Yurii")
+    assert [t["speaker_name"] for t in client.get(f"/meetings/{meeting_id}").json()["transcripts"]] == ["Yurii", "Team", "Team"]
+    export = client.get(f"/meetings/{meeting_id}/export").text
+    assert "[00:00] Yurii: t0" in export and "[00:06] Team: t1" in export
+    # an empty name, or the label itself, removes the name (the Undo of the dialog sends the old names)
+    r = client.put(f"/meetings/{meeting_id}/speakers", json={"names": {"Me": "", "Others": "Others"}})
+    assert [s["name"] for s in r.json()["speakers"]] == ["Me", "Others"]
+
+
+def test_unknown_speaker_and_meeting_are_refused(client, tmp_path):
+    meeting_id = live_meeting(client, recording(tmp_path, []), [(0.0, 4.0)])
+    assert client.put(f"/meetings/{meeting_id}/speakers", json={"names": {"Speaker 9": "x"}}).status_code == 400
+    assert client.put("/meetings/none/speakers", json={"names": {}}).status_code == 404
+    assert client.get("/meetings/none/speakers").status_code == 404
+
+
+def test_sample_is_4_to_8_seconds_of_the_speaker(client, tmp_path):
+    folder = recording(tmp_path, [[0.0, 2.0], [3.0, 30.0]])
+    meeting_id = live_meeting(client, folder, [(0.0, 2.0), (3.0, 5.0), (5.0, 30.0), (31.0, 33.0)])
+    found = {s["label"]: s["sample"] for s in client.get(f"/meetings/{meeting_id}/speakers").json()["speakers"]}
+    assert found == {"Me": {"start": 5.0, "end": 13.0},  # the first segment of 4 s or more, cut to 8 s
+                     "Others": {"start": 31.0, "end": 33.0}}  # no segment of 4 s: the longest one
+
+
+# --- batch -------------------------------------------------------------------------------------
+
+@needs_ffmpeg
+def test_import_numbers_speakers_per_part(client, server, tmp_path, monkeypatch):
+    monkeypatch.setattr(transcription_jobs, "PART_SECONDS", 15)  # 2 parts for a 25 s file
+    configure(client, server, diarize=True)
+    source = tmp_path / "meeting.wav"
+    tone_wav(source, 25.0)
+    job = client.post("/imports", json={"source_path": str(source), "title": "Call"}).json()["job_id"]
+    done = job_events(client, job)[-1]
+    assert done["type"] == "complete", done
+    # part 1: SPEAKER_00, SPEAKER_01; part 2: SPEAKER_00 again, but its own diarization: a new number
+    assert transcript(client, done["meeting_id"]) == [
+        ("batch 0", "Speaker 1", "Speaker 1"), ("batch 1", "Speaker 2", "Speaker 2"), ("batch 0", "Speaker 3", "Speaker 3")]
+
+
+@needs_ffmpeg
+def test_retranscription_labels_own_voice_and_keeps_only_me_names(client, server, tmp_path):
+    configure(client, server, diarize=True)
+    folder = recording(tmp_path, [[0.0, 9.0]], seconds=12.0)
+    meeting_id = live_meeting(client, folder, [(0.0, 4.0), (6.0, 10.0)])
+    client.put(f"/meetings/{meeting_id}/speakers", json={"names": {"Me": "Yurii"}})
+    client.post("/retranscriptions", json={"meeting_id": meeting_id})
+    assert job_events(client, meeting_id)[-1]["type"] == "complete"
+    assert transcript(client, meeting_id) == [("batch 0", "Me", "Yurii"), ("batch 1", "Speaker 2", "Speaker 2")]
+    client.put(f"/meetings/{meeting_id}/speakers", json={"names": {"Me": "Yurii", "Speaker 2": "Anna"}})
+    client.post("/retranscriptions", json={"meeting_id": meeting_id})
+    assert job_events(client, meeting_id)[-1]["type"] == "complete"
+    assert [s["name"] for s in client.get(f"/meetings/{meeting_id}/speakers").json()["speakers"]] == ["Yurii", "Speaker 2"]
+
+
+@needs_ffmpeg
+def test_clip_is_a_short_wav(client, tmp_path):
+    folder = recording(tmp_path, [[0.0, 5.0]], seconds=12.0)
+    meeting_id = live_meeting(client, folder, [(0.0, 4.0)])
+    assert client.get(f"/meetings/{meeting_id}/speakers").json()["has_audio"] is True
+    r = client.get(f"/meetings/{meeting_id}/speakers/clip", params={"start": 1.0, "end": 11.0})
+    assert r.status_code == 200 and r.headers["content-type"] == "audio/wav"
+    assert r.content[:4] == b"RIFF"
+    assert len(r.content) <= 44 + 16000 * 2 * 8 + 1024  # at most 8 s of 16 kHz 16-bit mono
+    assert client.get(f"/meetings/{meeting_id}/speakers/clip", params={"start": 3.0, "end": 2.0}).status_code == 400
+
+
+def test_clip_without_audio_is_404(client, tmp_path):
+    meeting_id = live_meeting(client, recording(tmp_path, []), [(0.0, 4.0)])
+    assert client.get(f"/meetings/{meeting_id}/speakers/clip", params={"start": 0, "end": 1}).status_code == 404
