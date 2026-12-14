@@ -18,6 +18,8 @@ extern "C" {
 }
 
 const OSASCRIPT_TIMEOUT: Duration = Duration::from_secs(3);
+/// The reader always gets this long after a successful exit, so an exit just before the deadline keeps its output.
+const READER_GRACE: Duration = Duration::from_millis(100);
 
 /// Meeting name of the tabs in the osascript output. The browser has one microphone flag for all tabs,
 /// so with different meetings open we cannot tell which one is the call: None. Never log the URL.
@@ -50,6 +52,10 @@ return "NOT_RUNNING""#
     )
 }
 
+fn reader_wait(deadline: Instant, now: Instant) -> Duration {
+    deadline.saturating_duration_since(now).max(READER_GRACE)
+}
+
 /// Stdout of the command when it exits with success; None on a spawn error, a failure or the timeout.
 /// The child stays on this thread, so a kill never hits a reaped child whose pid was reused.
 fn run_with_timeout(cmd: &mut Command, timeout: Duration) -> Option<String> {
@@ -66,7 +72,7 @@ fn run_with_timeout(cmd: &mut Command, timeout: Duration) -> Option<String> {
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
-                return status.success().then(|| rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok()).flatten();
+                return status.success().then(|| rx.recv_timeout(reader_wait(deadline, Instant::now())).ok()).flatten();
             }
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
             _ => {
@@ -211,6 +217,14 @@ mod tests {
             assert_eq!(run_with_timeout(Command::new("/bin/sleep").arg("5"), Duration::from_millis(200)), None);
             assert!(started.elapsed() < Duration::from_millis(900), "took {:?}", started.elapsed());
         }
+    }
+
+    #[test]
+    fn reader_gets_a_grace_after_an_exit_near_the_deadline() {
+        let now = Instant::now();
+        assert_eq!(reader_wait(now, now), Duration::from_millis(100));
+        assert_eq!(reader_wait(now + Duration::from_millis(30), now), Duration::from_millis(100));
+        assert_eq!(reader_wait(now + Duration::from_secs(2), now), Duration::from_secs(2));
     }
 
     #[test]

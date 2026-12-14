@@ -63,6 +63,15 @@ pub fn forget_end_window_folder<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
+/// The detector's stop: `auto_stopped` is set only by the callback the stop runs when it really stopped the recording,
+/// so a manual stop already running opens no end window (spec 5.2).
+async fn detected_stop<'a, Fut: std::future::Future>(
+    auto_stopped: &'a AtomicBool,
+    stop: impl FnOnce(Box<dyn FnOnce() + Send + 'a>) -> Fut,
+) -> Fut::Output {
+    stop(Box::new(move || auto_stopped.store(true, Ordering::SeqCst))).await
+}
+
 fn current_start_label<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
     app.try_state::<CallFlow>().map(|s| s.start_label.lock().unwrap_or_else(|e| e.into_inner()).clone())
 }
@@ -125,9 +134,9 @@ fn run_actions<R: Runtime>(app: &AppHandle<R>, actions: Vec<FlowAction>, name: &
                 log::info!("Meeting detection: the call ended, stopping the detected recording");
                 let app = app.clone();
                 tauri::async_runtime::spawn(async move {
-                    // Marked only when this stop stopped the recording: a manual stop already running opens no end window.
-                    let mark = || app.state::<CallFlow>().auto_stopped.store(true, Ordering::SeqCst);
-                    match crate::recording_control::stop_recording_and_save(&app, mark).await {
+                    let flow = app.state::<CallFlow>();
+                    let stop = |mark| crate::recording_control::stop_recording_and_save(&app, mark);
+                    match detected_stop(&flow.auto_stopped, stop).await {
                         Err(e) => log::error!("Meeting detection: stopping the detected recording failed: {e}"),
                         Ok(outcome) => log::info!("Meeting detection: stop outcome {outcome:?}"),
                     }
@@ -337,7 +346,21 @@ pub async fn detected_meeting_saved<R: Runtime>(
 
 #[cfg(test)]
 mod tests {
-    use super::{panel_y, prompt_url, should_run_delayed_stop, takes_focus_on_open};
+    use super::{detected_stop, panel_y, prompt_url, should_run_delayed_stop, takes_focus_on_open};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[test]
+    fn the_detected_stop_marks_only_through_the_stop_callback() {
+        let auto_stopped = AtomicBool::new(false);
+        // Another stop already runs: the detector's stop never calls the mark, so nothing is marked (no pre-set).
+        let seen = tauri::async_runtime::block_on(detected_stop(&auto_stopped, |_mark| async {
+            auto_stopped.load(Ordering::SeqCst)
+        }));
+        assert!(!seen);
+        assert!(!auto_stopped.load(Ordering::SeqCst));
+        tauri::async_runtime::block_on(detected_stop(&auto_stopped, |mark| async move { mark() }));
+        assert!(auto_stopped.load(Ordering::SeqCst));
+    }
 
     #[test]
     fn delayed_stop_spares_a_newer_or_stopped_recording() {

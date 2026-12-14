@@ -48,6 +48,24 @@ export async function reportAutoStartFailure(detected: boolean, errorMsg: string
   }
 }
 
+/** Running stops in this window (useRecordingStop has two instances): the start script does not reload the page while above 0. */
+type SaveMarks = { __meetilySavesInProgress?: number };
+
+export function beginSave(saves: SaveMarks): void {
+  saves.__meetilySavesInProgress = (saves.__meetilySavesInProgress ?? 0) + 1;
+}
+
+export function endSave(saves: SaveMarks): void {
+  saves.__meetilySavesInProgress = Math.max(0, (saves.__meetilySavesInProgress ?? 0) - 1);
+}
+
+/** The main window's message when a stop's save step throws: once the meeting exists, it was not a failed save. */
+export function saveFailureNotice(savedMeetingId: string | null, error: string): { title: string; description: string } {
+  return savedMeetingId
+    ? { title: 'Meeting saved with a problem', description: `The meeting was saved, but a later step failed: ${error}` }
+    : { title: 'Failed to save meeting', description: error };
+}
+
 /** A start requested during a save on another page waited for it (recording_control.rs): open `/`, where it runs. */
 export function openPendingStart(storage: Storage, pathname: string, openHome: () => void): void {
   if (storage.getItem(AUTO_START_KEYS.flag) === 'true' && pathname !== '/') openHome();
@@ -55,13 +73,25 @@ export function openPendingStart(storage: Storage, pathname: string, openHome: (
 
 /**
  * After a save, the meeting page opens (and auto-summarizes). A start requested during the save runs on `/`,
- * so the window goes or stays there and the auto-summary is requested from here.
+ * so the window goes or stays there and the auto-summary is requested from here. The save mark ends last:
+ * until this step ran, a new start must not reload the page.
  */
 export function afterRecordingSaved(
-  storage: Storage, autoSummary: boolean, pathname: string,
+  storage: Storage, saves: SaveMarks, autoSummary: boolean, pathname: string,
   openMeeting: () => void, requestSummary: () => void, openHome: () => void,
 ): void {
-  if (storage.getItem(AUTO_START_KEYS.flag) !== 'true') return openMeeting();
-  if (autoSummary) requestSummary();
+  if (storage.getItem(AUTO_START_KEYS.flag) !== 'true') {
+    openMeeting();
+  } else {
+    if (autoSummary) requestSummary();
+    openPendingStart(storage, pathname, openHome);
+  }
+  endSave(saves);
+}
+
+/** The end of a stop: without a scheduled afterRecordingSaved (nothing saved, or a later step threw) it ends the mark and opens a waiting start. */
+export function finishStop(postSaveScheduled: boolean, storage: Storage, saves: SaveMarks, pathname: string, openHome: () => void): void {
+  if (postSaveScheduled) return;
+  endSave(saves);
   openPendingStart(storage, pathname, openHome);
 }
