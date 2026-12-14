@@ -19,9 +19,17 @@ extern "C" {
 
 const OSASCRIPT_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// First tab URL in the osascript output that is a meeting. Never log the URL.
+/// Meeting name of the tabs in the osascript output. The browser has one microphone flag for all tabs,
+/// so with different meetings open we cannot tell which one is the call: None. Never log the URL.
 pub fn first_meeting_name(osascript_stdout: &str) -> Option<&'static str> {
-    osascript_stdout.lines().find_map(meeting_name)
+    let mut names = osascript_stdout.lines().filter_map(meeting_name);
+    let first = names.next()?;
+    names.all(|n| n == first).then_some(first)
+}
+
+/// Bundle id of the app that owns a process: the responsible process's, else the process's own.
+fn owner_bundle(own_bundle: &str, responsible_bundle: Option<&str>) -> String {
+    responsible_bundle.filter(|b| !b.is_empty()).unwrap_or(own_bundle).to_string()
 }
 
 // Guarded by `is running`, so the script never launches a browser that is closed.
@@ -71,12 +79,6 @@ fn browser_meeting_name(bundle: &str) -> Option<&'static str> {
     }
 }
 
-fn exe_path(pid: sys::Pid) -> String {
-    let mut buf = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
-    let n = unsafe { libc::proc_pidpath(pid, buf.as_mut_ptr().cast(), buf.len() as u32) };
-    if n <= 0 { String::new() } else { String::from_utf8_lossy(&buf[..n as usize]).into_owned() }
-}
-
 /// Core Audio client processes that use input or output, each with the bundle id of its responsible app.
 fn read_samples(own_pid: i32) -> Vec<ProcSample> {
     let Ok(procs) = ca::System::processes() else { return Vec::new() };
@@ -93,11 +95,7 @@ fn read_samples(own_pid: i32) -> Vec<ProcSample> {
         .filter(|(_, _, i, o)| *i || *o)
         .map(|(pid, own_bundle, input, output)| {
             let rpid = unsafe { responsibility_get_pid_responsible_for_pid(*pid) };
-            let app_bundle = if *pid == own_pid {
-                own_bundle.clone()
-            } else {
-                bundles.get(&rpid).filter(|b| !b.is_empty()).cloned().unwrap_or_else(|| exe_path(rpid))
-            };
+            let app_bundle = owner_bundle(own_bundle, bundles.get(&rpid).map(String::as_str));
             ProcSample { pid: *pid, app_bundle, input: *input, output: *output }
         })
         .collect()
@@ -163,6 +161,26 @@ mod tests {
             first_meeting_name("https://example.com\nhttps://meet.google.com/abc-defg-hij\n"),
             Some("Google Meet")
         );
+    }
+
+    #[test]
+    fn several_different_meeting_tabs_give_no_name() {
+        assert_eq!(first_meeting_name("https://meet.google.com/abc-defg-hij\nhttps://teams.live.com/v2/\n"), None);
+    }
+
+    #[test]
+    fn same_meeting_twice_keeps_the_name() {
+        assert_eq!(
+            first_meeting_name("https://meet.google.com/abc-defg-hij\nhttps://meet.google.com/xyz-abcd-efg\n"),
+            Some("Google Meet")
+        );
+    }
+
+    #[test]
+    fn owner_falls_back_to_own_bundle() {
+        assert_eq!(owner_bundle("com.apple.WebKit.GPU", None), "com.apple.WebKit.GPU");
+        assert_eq!(owner_bundle("x", Some("com.apple.Safari")), "com.apple.Safari");
+        assert_eq!(owner_bundle("x", Some("")), "x");
     }
 
     #[test]
