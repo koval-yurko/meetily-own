@@ -358,20 +358,26 @@ export function useRecordingStop(
           // Auto-navigate after a short delay with source parameter
           postSaveScheduled = true;
           setTimeout(() => {
-            afterRecordingSaved(
-              sessionStorage,
-              window as any,
-              isAutoSummary,
-              window.location.pathname,
-              () => router.push(`/meeting-details?id=${meetingId}&source=recording${detailsQuery}`),
-              () => void requestAutoSummary(meetingId).catch(e => console.warn('Auto-summary request failed:', e)),
-              () => router.push('/'),
-            );
-            clearTranscripts()
-            Analytics.trackPageView('meeting_details');
+            try {
+              afterRecordingSaved(
+                sessionStorage,
+                window as any,
+                isAutoSummary,
+                window.location.pathname,
+                () => router.push(`/meeting-details?id=${meetingId}&source=recording${detailsQuery}`),
+                () => void requestAutoSummary(meetingId).catch(e => console.warn('Auto-summary request failed:', e)),
+                () => router.push('/'),
+              );
+            } catch (error) {
+              console.error('Post-save navigation failed:', error);
+            } finally {
+              // A failed navigation must not leave the stopped recording's state behind.
+              clearTranscripts()
+              Analytics.trackPageView('meeting_details');
 
-            // Reset to IDLE after navigation
-            setStatus(RecordingStatus.IDLE);
+              // Reset to IDLE after navigation
+              setStatus(RecordingStatus.IDLE);
+            }
           }, 2000);
           // Track meeting completion analytics
           try {

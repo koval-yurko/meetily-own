@@ -27,6 +27,8 @@ if (!hadWindow) (globalThis as { window?: unknown }).window = globalThis;
 
 const invoke = mock(async (_cmd: string, _args?: unknown) => {});
 const push = mock((_path: string) => {});
+const setStatus = mock((_status: unknown, _message?: string) => {});
+const clearTranscripts = mock(() => {});
 let warningThrows = false;
 let markSavedThrows = false;
 const toast = {
@@ -41,7 +43,7 @@ mock.module('../../src/hooks/meeting-details/useSummaryGeneration', () => ({ req
 mock.module('../../src/contexts/ConfigContext', () => ({ useConfig: () => ({ isAutoSummary: false }) }));
 mock.module('../../src/contexts/TranscriptContext', () => ({
   useTranscripts: () => ({
-    transcriptsRef: { current: [] }, flushBuffer: () => {}, clearTranscripts: () => {}, meetingTitle: 'Zoom call',
+    transcriptsRef: { current: [] }, flushBuffer: () => {}, clearTranscripts, meetingTitle: 'Zoom call',
     markMeetingAsSaved: async () => { if (markSavedThrows) throw new Error('indexeddb failed'); },
   }),
 }));
@@ -49,7 +51,7 @@ mock.module('../../src/components/Sidebar/SidebarProvider', () => ({
   useSidebar: () => ({ refetchMeetings: async () => {}, setCurrentMeeting: () => {}, setMeetings: () => {}, meetings: [], setIsMeetingActive: () => {} }),
 }));
 mock.module('../../src/contexts/RecordingStateContext', () => ({
-  RecordingStatus, useRecordingState: () => ({ status: RecordingStatus.IDLE, setStatus: () => {} }),
+  RecordingStatus, useRecordingState: () => ({ status: RecordingStatus.IDLE, setStatus }),
 }));
 mock.module('../../src/services/storageService', () => ({
   storageService: { saveMeeting: async () => ({ meeting_id: 'm1' }), getMeeting: async () => ({ title: 'Zoom call' }) },
@@ -84,7 +86,7 @@ const savedReports = () => invoke.mock.calls.filter(c => c[0] === 'detected_meet
 // Both tests throw on purpose: the hook's console.error is expected, and silenced.
 const consoleError = mock((..._args: unknown[]) => {});
 beforeEach(() => {
-  data.clear(); invoke.mockClear(); push.mockClear(); consoleError.mockClear(); warningThrows = false; markSavedThrows = false;
+  data.clear(); invoke.mockClear(); push.mockReset(); setStatus.mockClear(); clearTranscripts.mockClear(); consoleError.mockClear(); warningThrows = false; markSavedThrows = false;
   delete (globalThis as { __meetilySavesInProgress?: number }).__meetilySavesInProgress;
   (globalThis as { location?: unknown }).location = { pathname: '/settings' };
   // The stop waits seconds for late transcripts: run every timer at once.
@@ -111,4 +113,21 @@ test('a start that waited for a save on another page opens `/` even when a step 
   expect(push.mock.calls).toEqual([['/']]);
   expect((globalThis as { __meetilySavesInProgress?: number }).__meetilySavesInProgress).toBe(0);
   expect(consoleError).toHaveBeenCalled();
+});
+
+test('the status resets and the transcript clears even when the post-save navigation throws', async () => {
+  push.mockImplementation(() => { throw new Error('navigation failed'); });
+  // Hold the 2 s post-save timer to run it the way the browser does: outside the stop.
+  const postSave: (() => void)[] = [];
+  globalThis.setTimeout = ((fn: () => void, ms?: number) => { if (ms === 2000) postSave.push(fn); else fn(); return 0; }) as unknown as typeof setTimeout;
+  await stopDetectedRecording();
+  expect(postSave).toHaveLength(1);
+  setStatus.mockClear();
+  clearTranscripts.mockClear();
+  consoleError.mockClear();
+  expect(() => postSave[0]()).not.toThrow();
+  expect(clearTranscripts).toHaveBeenCalled();
+  expect(setStatus.mock.calls.at(-1)).toEqual([RecordingStatus.IDLE]);
+  expect(consoleError).toHaveBeenCalled();
+  expect((globalThis as { __meetilySavesInProgress?: number }).__meetilySavesInProgress).toBe(0);
 });
