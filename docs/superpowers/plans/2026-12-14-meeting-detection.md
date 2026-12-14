@@ -291,6 +291,8 @@ test('end_window_without_meeting_id_shows_error', ...)   // error text shown, no
 - [ ] **Step 5: Focus check (early, by hand in the dev build).** With a full-screen TextEdit as the call, open the start window: TextEdit stays frontmost after a click on Start or Cancel; after a click on the pencil, typing goes into the field. If a button click takes the focus, set `becomes_key_only_if_needed` off and call `make_key_window` only in `call_prompt_begin_edit`; record the result in the spec's research doc section 8.
 - [ ] **Step 6: Commit** `git commit -m "feat(meeting-detection): start and end panels"`
 
+Ruling (capability): no `call-start`/`call-end` entry in the `main` capability. Tauri 2.11 checks the ACL only for plugin commands, an app ACL manifest, or a remote origin (tauri-2.11.1 `src/webview/mod.rs:1823`); the panels use only app commands (incl. `get_backend_url`) and a plain `fetch` to the sidecar (CSP `connect-src`). Start windows use per-open labels `call-start-{n}`. Task 7 verifies that Start, Cancel, the pencil, Save and Discard work in the panels.
+
 ### Task 7: Automation permission and end-to-end check
 
 **Files:**

@@ -2,13 +2,16 @@
 //! Never shows or focuses the main window.
 use crate::audio::detection_flow::{DetectionFlow, FlowAction};
 use crate::audio::meeting_detection::CallEvent;
-use std::sync::atomic::{AtomicBool, Ordering};
+use crate::audio::recording_commands::StopOutcome;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
-use tauri::{AppHandle, Manager, Runtime, WebviewUrl, WebviewWindowBuilder};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_nspanel::{tauri_panel, CollectionBehavior, ManagerExt, PanelLevel, StyleMask, WebviewWindowExt};
 
-const START: &str = "call-start";
 const END: &str = "call-end";
+/// A detected start that has not become a recording by then is dropped (the main webview never started it).
+const PENDING_START_TIMEOUT: Duration = Duration::from_secs(30);
 
 tauri_panel! {
     panel!(PromptPanel {
@@ -26,6 +29,23 @@ pub struct CallFlow {
     flow: Mutex<DetectionFlow>,
     /// Set by the detector's stop: only that save opens the end window, a manual stop does not (spec 5.2).
     auto_stopped: AtomicBool,
+    /// Each start window gets a new label, so a new prompt never reuses a window that is still closing.
+    start_label: Mutex<String>,
+    start_count: AtomicU32,
+}
+
+/// The call is over when the end window opens, so it takes the keyboard for the name; the start window never does on open.
+fn takes_focus_on_open(label: &str) -> bool {
+    label == END
+}
+
+/// Only a stop that really stopped the recording leads to the end window.
+fn keep_auto_stopped(result: &Result<StopOutcome, String>) -> bool {
+    matches!(result, Ok(StopOutcome::Stopped))
+}
+
+fn current_start_label<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
+    app.try_state::<CallFlow>().map(|s| s.start_label.lock().unwrap_or_else(|e| e.into_inner()).clone())
 }
 
 /// Spawns the call detector and runs the flow's actions. Call once in `setup`, after `manage(CallFlow)`.
@@ -64,14 +84,22 @@ fn run_actions<R: Runtime>(app: &AppHandle<R>, actions: Vec<FlowAction>, name: &
                 log::info!("Meeting detection: asking to record the call in {app_bundle}");
                 open_start_window(app, name);
             }
-            FlowAction::CloseStart => close_call_window(app, START),
+            FlowAction::CloseStart => {
+                if let Some(label) = current_start_label(app) {
+                    close_call_window(app, &label);
+                }
+            }
             FlowAction::StopDetected => {
                 log::info!("Meeting detection: the call ended, stopping the detected recording");
                 app.state::<CallFlow>().auto_stopped.store(true, Ordering::SeqCst);
                 let app = app.clone();
                 tauri::async_runtime::spawn(async move {
-                    if let Err(e) = crate::recording_control::stop_recording_and_save(&app).await {
-                        log::error!("Meeting detection: stopping the detected recording failed: {e}");
+                    let result = crate::recording_control::stop_recording_and_save(&app).await;
+                    match &result {
+                        Err(e) => log::error!("Meeting detection: stopping the detected recording failed: {e}"),
+                        Ok(outcome) => log::info!("Meeting detection: stop outcome {outcome:?}"),
+                    }
+                    if !keep_auto_stopped(&result) {
                         app.state::<CallFlow>().auto_stopped.store(false, Ordering::SeqCst);
                     }
                 });
@@ -91,7 +119,10 @@ fn prompt_url(pairs: &[(&str, Option<&str>)]) -> String {
 }
 
 pub fn open_start_window<R: Runtime>(app: &AppHandle<R>, name: &str) {
-    open_panel(app, START, prompt_url(&[("mode", Some("start")), ("name", Some(name))]));
+    let Some(state) = app.try_state::<CallFlow>() else { return };
+    let label = format!("call-start-{}", state.start_count.fetch_add(1, Ordering::SeqCst));
+    *state.start_label.lock().unwrap_or_else(|e| e.into_inner()) = label.clone();
+    open_panel(app, label, prompt_url(&[("mode", Some("start")), ("name", Some(name))]));
 }
 
 pub fn open_end_window<R: Runtime>(
@@ -108,12 +139,12 @@ pub fn open_end_window<R: Runtime>(
         ("title", Some(title)),
         ("error", error),
     ]);
-    open_panel(app, END, url);
+    open_panel(app, END.to_string(), url);
 }
 
-fn open_panel<R: Runtime>(app: &AppHandle<R>, label: &'static str, path: String) {
-    if let Some(window) = app.get_webview_window(label) {
-        // A second end window while one is open: show the newer meeting in the same panel.
+fn open_panel<R: Runtime>(app: &AppHandle<R>, label: String, path: String) {
+    if let Some(window) = app.get_webview_window(&label) {
+        // A second end window while one is open: the newer meeting replaces it; a rename typed in the first is dropped (that meeting stays saved).
         match window.url().and_then(|base| base.join(&format!("/{path}")).map_err(tauri::Error::InvalidUrl)) {
             Ok(url) => {
                 if let Err(e) = window.navigate(url) {
@@ -130,7 +161,7 @@ fn open_panel<R: Runtime>(app: &AppHandle<R>, label: &'static str, path: String)
         .flatten()
         .map(|m| m.size().width as f64 / m.scale_factor() - 380.0)
         .unwrap_or(100.0);
-    let window = match WebviewWindowBuilder::new(app, label, WebviewUrl::App(path.into()))
+    let window = match WebviewWindowBuilder::new(app, &label, WebviewUrl::App(path.into()))
         .title("Meetily-Own")
         .inner_size(360.0, 110.0)
         .position(x, 40.0)
@@ -166,9 +197,12 @@ fn open_panel<R: Runtime>(app: &AppHandle<R>, label: &'static str, path: String)
         );
         panel.set_level(PanelLevel::Status.value());
         panel.show();
+        if takes_focus_on_open(&label) {
+            panel.make_key_window();
+        }
     });
     if let Err(e) = result {
-        log::error!("Cannot show the {label} window: {e}");
+        log::error!("Cannot show a call window: {e}");
     }
 }
 
@@ -193,28 +227,37 @@ pub fn close_call_window<R: Runtime>(app: &AppHandle<R>, label: &str) {
     }
 }
 
+// The start-window commands act on the calling window's own label.
 #[tauri::command]
-pub async fn call_prompt_start<R: Runtime>(app: AppHandle<R>, name: String) {
-    if !with_flow(&app, |f| f.on_start_clicked()) {
+pub async fn call_prompt_start<R: Runtime>(app: AppHandle<R>, window: WebviewWindow<R>, name: String) {
+    if !with_flow(&app, |f| f.on_start_clicked(Instant::now())) {
         return; // a second click, or the call already ended
     }
-    close_call_window(&app, START);
+    close_call_window(&app, window.label());
     let name = name.trim();
     crate::recording_control::start_recording_in_main_window(&app, (!name.is_empty()).then_some(name), true);
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(PENDING_START_TIMEOUT).await;
+        if with_flow(&app, |f| f.expire_pending_start(Instant::now(), PENDING_START_TIMEOUT)) {
+            log::warn!("Meeting detection: the detected recording did not start; prompts show again");
+            crate::tray::update_tray_menu_async(&app).await; // leave the "Starting" tray state
+        }
+    });
 }
 
 #[tauri::command]
-pub async fn call_prompt_cancel<R: Runtime>(app: AppHandle<R>) {
+pub async fn call_prompt_cancel<R: Runtime>(app: AppHandle<R>, window: WebviewWindow<R>) {
     with_flow(&app, |f| f.on_cancel());
-    close_call_window(&app, START);
+    close_call_window(&app, window.label());
 }
 
 /// The pencil: the only moment the start panel takes the keyboard.
 #[tauri::command]
-pub async fn call_prompt_begin_edit<R: Runtime>(app: AppHandle<R>) {
+pub async fn call_prompt_begin_edit<R: Runtime>(app: AppHandle<R>, window: WebviewWindow<R>) {
     let handle = app.clone();
+    let label = window.label().to_string();
     let _ = app.run_on_main_thread(move || {
-        if let Ok(panel) = handle.get_webview_panel(START) {
+        if let Ok(panel) = handle.get_webview_panel(&label) {
             panel.make_key_window();
         }
     });
@@ -246,7 +289,21 @@ pub async fn detected_meeting_saved<R: Runtime>(
 
 #[cfg(test)]
 mod tests {
-    use super::prompt_url;
+    use super::{keep_auto_stopped, prompt_url, takes_focus_on_open, StopOutcome};
+
+    #[test]
+    fn only_a_real_stop_keeps_the_end_window() {
+        assert!(keep_auto_stopped(&Ok(StopOutcome::Stopped)));
+        assert!(!keep_auto_stopped(&Ok(StopOutcome::AlreadyStopping)));
+        assert!(!keep_auto_stopped(&Ok(StopOutcome::NotActive)));
+        assert!(!keep_auto_stopped(&Err("failed".into())));
+    }
+
+    #[test]
+    fn only_the_end_window_takes_focus_on_open() {
+        assert!(takes_focus_on_open("call-end"));
+        assert!(!takes_focus_on_open("call-start-0"));
+    }
 
     #[test]
     fn prompt_url_encodes_values_and_skips_missing_ones() {

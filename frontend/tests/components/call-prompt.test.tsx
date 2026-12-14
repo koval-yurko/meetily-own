@@ -5,17 +5,25 @@ const originals = await Promise.all(['@tauri-apps/api/core'].map(async path =>
 afterAll(() => { for (const [path, exports] of originals) mock.module(path, () => exports); });
 
 let calls: string[] = [];
+let failNext: string | null = null; // the next call with this label rejects once
+const record = (call: string) => {
+  calls.push(call);
+  if (failNext && call.startsWith(failNext)) {
+    failNext = null;
+    throw new Error(`${call} failed`);
+  }
+};
 const invoke = mock(async (cmd: string, args?: Record<string, unknown>) => {
-  calls.push(`invoke ${cmd}${args ? ' ' + JSON.stringify(args) : ''}`);
+  record(`invoke ${cmd}${args ? ' ' + JSON.stringify(args) : ''}`);
 });
 mock.module('@tauri-apps/api/core', () => ({ invoke }));
 const { storageService } = await import('../../src/services/storageService');
-storageService.renameMeeting = mock(async (id: string, title: string) => { calls.push(`rename ${id} ${title}`); });
-storageService.deleteMeeting = mock(async (id: string) => { calls.push(`delete ${id}`); });
+storageService.renameMeeting = mock(async (id: string, title: string) => { record(`rename ${id} ${title}`); });
+storageService.deleteMeeting = mock(async (id: string) => { record(`delete ${id}`); });
 const { default: CallPrompt } = await import('../../src/components/CallPrompt');
 
 let renderer: ReactTestRenderer | undefined;
-beforeEach(() => { calls = []; });
+beforeEach(() => { calls = []; failNext = null; });
 afterEach(async () => {
   if (renderer) await act(async () => renderer!.unmount());
   renderer = undefined;
@@ -82,4 +90,28 @@ test('end_window_without_meeting_id_shows_error', async () => {
   expect(root.findAll((n) => n.type === 'button' && text(n) === 'Discard')).toHaveLength(0);
   await press(button(root, 'Close'));
   expect(calls).toEqual(['invoke call_prompt_close_end']);
+});
+
+test('a failed save shows the error and keeps the window', async () => {
+  const root = await render(<CallPrompt mode="end" {...endProps} />);
+  await act(async () => root.findByType('input').props.onChange({ target: { value: 'Weekly sync' } }));
+  failNext = 'rename';
+  await press(button(root, 'Save'));
+  expect(text(root.findByProps({ role: 'alert' }))).toContain('rename m1 Weekly sync failed');
+  expect(calls).toEqual(['rename m1 Weekly sync']);
+});
+
+test('a retried discard after a failed folder delete deletes only the folder', async () => {
+  const root = await render(<CallPrompt mode="end" {...endProps} />);
+  failNext = 'invoke delete_recording_folder';
+  await press(button(root, 'Discard'));
+  expect(text(root.findByProps({ role: 'alert' }))).toContain('failed');
+  expect(root.findAll((n) => n.type === 'button' && text(n) === 'Save')).toHaveLength(0);
+
+  calls = [];
+  await press(button(root, 'Discard'));
+  expect(calls).toEqual([
+    'invoke delete_recording_folder {"folderPath":"/rec/Zoom call"}',
+    'invoke call_prompt_close_end',
+  ]);
 });

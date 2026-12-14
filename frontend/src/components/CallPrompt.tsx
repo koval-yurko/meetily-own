@@ -54,6 +54,8 @@ function EndPrompt({ meetingId, folderPath, title: savedTitle, error }: Extract<
   const [title, setTitle] = useState(savedTitle);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  // Set once the meeting rows are gone: a retried Discard deletes only the folder, and Save is hidden.
+  const [deleted, setDeleted] = useState(false);
   const close = () => invoke('call_prompt_close_end');
 
   const run = async (work: () => Promise<void>) => {
@@ -87,7 +89,10 @@ function EndPrompt({ meetingId, folderPath, title: savedTitle, error }: Extract<
     if (t && t !== savedTitle) await storageService.renameMeeting(meetingId, t);
   });
   const discard = () => run(async () => {
-    await storageService.deleteMeeting(meetingId);
+    if (!deleted) {
+      await storageService.deleteMeeting(meetingId);
+      setDeleted(true);
+    }
     if (folderPath) await invoke('delete_recording_folder', { folderPath });
   });
 
@@ -106,7 +111,7 @@ function EndPrompt({ meetingId, folderPath, title: savedTitle, error }: Extract<
       </div>
       <div className="flex justify-end gap-2">
         <Button variant="outline" size="sm" onClick={discard} disabled={busy}>Discard</Button>
-        <Button size="sm" onClick={save} disabled={busy}>Save</Button>
+        {!deleted && <Button size="sm" onClick={save} disabled={busy}>Save</Button>}
       </div>
     </div>
   );

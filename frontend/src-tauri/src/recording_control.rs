@@ -28,7 +28,7 @@ pub fn start_recording_in_main_window<R: Runtime>(app: &AppHandle<R>, title: Opt
     }
 }
 
-pub async fn stop_recording_and_save<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+pub async fn stop_recording_and_save<R: Runtime>(app: &AppHandle<R>) -> Result<StopOutcome, String> {
     // Immediately show stopping state
     set_tray_state(app, RecordingState::Stopping);
     log::info!("Tray: Stopping recording...");
@@ -63,12 +63,12 @@ pub async fn stop_recording_and_save<R: Runtime>(app: &AppHandle<R>) -> Result<(
             if let Err(e) = app.emit("recording-stop-complete", true) {
                 log::error!("Tray: Failed to emit recording-stop-complete event: {}", e);
             }
-            Ok(())
+            Ok(StopOutcome::Stopped)
         }
-        Ok(StopOutcome::AlreadyStopping) => Ok(()),
+        Ok(StopOutcome::AlreadyStopping) => Ok(StopOutcome::AlreadyStopping),
         Ok(StopOutcome::NotActive) => {
             update_tray_menu_async(app).await;
-            Ok(())
+            Ok(StopOutcome::NotActive)
         }
         Err(e) => {
             log::error!("Tray: Failed to stop recording: {}", e);

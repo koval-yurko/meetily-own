@@ -2,6 +2,7 @@
 //! The caller holds this in a Mutex and runs the returned actions.
 
 use super::meeting_detection::CallEvent;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FlowAction {
@@ -15,6 +16,8 @@ pub enum FlowAction {
 pub struct DetectionFlow {
     prompt_for: Option<String>,
     detected_for: Option<String>,
+    /// When Start was clicked, until the recording starts: a start that never arrives expires.
+    start_clicked_at: Option<Instant>,
 }
 
 impl DetectionFlow {
@@ -46,12 +49,25 @@ impl DetectionFlow {
     }
 
     /// The prompt's app becomes the detected recording. False for a stale click (no prompt open): start nothing.
-    pub fn on_start_clicked(&mut self) -> bool {
+    pub fn on_start_clicked(&mut self, now: Instant) -> bool {
         if self.prompt_for.is_none() {
             return false;
         }
         self.detected_for = self.prompt_for.take();
+        self.start_clicked_at = Some(now);
         true
+    }
+
+    /// True when a detected start did not become a recording within `after`: it is dropped so prompts show again.
+    pub fn expire_pending_start(&mut self, now: Instant, after: Duration) -> bool {
+        match self.start_clicked_at {
+            Some(at) if now.duration_since(at) >= after => {
+                self.start_clicked_at = None;
+                self.detected_for = None;
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Closes the prompt for this call only.
@@ -62,10 +78,12 @@ impl DetectionFlow {
     /// Any stop (tray, main window, auto) clears the detected state.
     pub fn on_recording_stopped(&mut self) {
         self.detected_for = None;
+        self.start_clicked_at = None;
     }
 
     /// A manual start closes an open prompt.
     pub fn on_recording_started_elsewhere(&mut self) -> Vec<FlowAction> {
+        self.start_clicked_at = None; // also called for the detected start itself
         if self.prompt_for.take().is_some() {
             vec![FlowAction::CloseStart]
         } else {
@@ -126,7 +144,7 @@ mod tests {
     fn detected_recording_stops_at_its_call_end() {
         let mut f = DetectionFlow::new();
         f.on_call(&started("zoom"), false);
-        f.on_start_clicked();
+        f.on_start_clicked(Instant::now());
         assert_eq!(f.on_call(&ended("zoom"), true), vec![FlowAction::StopDetected]);
     }
 
@@ -134,7 +152,7 @@ mod tests {
     fn other_app_end_does_not_stop() {
         let mut f = DetectionFlow::new();
         f.on_call(&started("zoom"), false);
-        f.on_start_clicked();
+        f.on_start_clicked(Instant::now());
         assert_eq!(f.on_call(&ended("teams"), true), vec![]);
     }
 
@@ -142,7 +160,7 @@ mod tests {
     fn manual_stop_before_call_end_means_no_auto_stop() {
         let mut f = DetectionFlow::new();
         f.on_call(&started("zoom"), false);
-        f.on_start_clicked();
+        f.on_start_clicked(Instant::now());
         f.on_recording_stopped();
         assert_eq!(f.on_call(&ended("zoom"), false), vec![]);
     }
@@ -159,8 +177,30 @@ mod tests {
     fn stale_start_click_keeps_detected_recording() {
         let mut f = DetectionFlow::new();
         f.on_call(&started("zoom"), false);
-        assert!(f.on_start_clicked());
-        assert!(!f.on_start_clicked());
+        assert!(f.on_start_clicked(Instant::now()));
+        assert!(!f.on_start_clicked(Instant::now()));
+        assert_eq!(f.on_call(&ended("zoom"), true), vec![FlowAction::StopDetected]);
+    }
+
+    #[test]
+    fn pending_start_expires_without_a_recording() {
+        let t0 = Instant::now();
+        let mut f = DetectionFlow::new();
+        f.on_call(&started("zoom"), false);
+        f.on_start_clicked(t0);
+        assert!(!f.expire_pending_start(t0 + Duration::from_secs(29), Duration::from_secs(30)));
+        assert!(f.expire_pending_start(t0 + Duration::from_secs(30), Duration::from_secs(30)));
+        assert_eq!(f.on_call(&started("teams"), false), vec![show("teams")]);
+    }
+
+    #[test]
+    fn started_recording_does_not_expire() {
+        let t0 = Instant::now();
+        let mut f = DetectionFlow::new();
+        f.on_call(&started("zoom"), false);
+        f.on_start_clicked(t0);
+        f.on_recording_started_elsewhere();
+        assert!(!f.expire_pending_start(t0 + Duration::from_secs(60), Duration::from_secs(30)));
         assert_eq!(f.on_call(&ended("zoom"), true), vec![FlowAction::StopDetected]);
     }
 
@@ -168,7 +208,7 @@ mod tests {
     fn no_prompt_while_detected_start_is_pending() {
         let mut f = DetectionFlow::new();
         f.on_call(&started("zoom"), false);
-        f.on_start_clicked();
+        f.on_start_clicked(Instant::now());
         assert_eq!(f.on_call(&started("teams"), false), vec![]);
     }
 }
