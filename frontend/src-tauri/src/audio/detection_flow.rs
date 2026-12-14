@@ -7,6 +7,7 @@ use super::meeting_detection::CallEvent;
 pub enum FlowAction {
     ShowStart { app_bundle: String },
     CloseStart,
+    /// `detected_for` is cleared before the stop runs; the caller does not retry a failed stop.
     StopDetected,
 }
 
@@ -24,7 +25,7 @@ impl DetectionFlow {
     pub fn on_call(&mut self, event: &CallEvent, recording_active: bool) -> Vec<FlowAction> {
         match event {
             CallEvent::Started { app_bundle, .. } => {
-                if recording_active || self.prompt_for.is_some() {
+                if recording_active || self.prompt_for.is_some() || self.detected_for.is_some() {
                     return vec![];
                 }
                 self.prompt_for = Some(app_bundle.clone());
@@ -46,7 +47,9 @@ impl DetectionFlow {
 
     /// The prompt's app becomes the detected recording.
     pub fn on_start_clicked(&mut self) {
-        self.detected_for = self.prompt_for.take();
+        if self.prompt_for.is_some() {
+            self.detected_for = self.prompt_for.take();
+        }
     }
 
     /// Closes the prompt for this call only.
@@ -148,5 +151,22 @@ mod tests {
         f.on_call(&started("zoom"), false);
         assert_eq!(f.on_recording_started_elsewhere(), vec![FlowAction::CloseStart]);
         assert_eq!(f.on_call(&ended("zoom"), true), vec![]);
+    }
+
+    #[test]
+    fn stale_start_click_keeps_detected_recording() {
+        let mut f = DetectionFlow::new();
+        f.on_call(&started("zoom"), false);
+        f.on_start_clicked();
+        f.on_start_clicked();
+        assert_eq!(f.on_call(&ended("zoom"), true), vec![FlowAction::StopDetected]);
+    }
+
+    #[test]
+    fn no_prompt_while_detected_start_is_pending() {
+        let mut f = DetectionFlow::new();
+        f.on_call(&started("zoom"), false);
+        f.on_start_clicked();
+        assert_eq!(f.on_call(&started("teams"), false), vec![]);
     }
 }
