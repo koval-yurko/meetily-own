@@ -79,6 +79,18 @@ pub fn meeting_name(raw: &str) -> Option<&'static str> {
     }
 }
 
+/// Names a detected call: the meeting tab name for a browser, else "<app> call" (Teams, Zoom, Slack share one name per app).
+pub fn call_name(app_bundle: &str, browser_meeting: Option<&str>) -> String {
+    if let Some(m) = browser_meeting {
+        return m.to_string();
+    }
+    match WATCHED.iter().find(|r| r.bundle == app_bundle).map(|r| r.name) {
+        Some("Microsoft Teams") => "Teams call".into(),
+        Some(n) => format!("{n} call"),
+        None => "Call".into(),
+    }
+}
+
 enum CallState {
     /// The microphone is in use since this time, but not long enough for a call.
     Pending { since: Instant },
@@ -168,6 +180,17 @@ mod tests {
 
     fn ended(app: &str) -> CallEvent {
         CallEvent::Ended { app_bundle: app.into() }
+    }
+
+    #[test]
+    fn call_names() {
+        assert_eq!(call_name("us.zoom.xos", None), "Zoom call");
+        assert_eq!(call_name("com.microsoft.teams2", None), "Teams call");
+        assert_eq!(call_name("com.microsoft.teams", None), "Teams call");
+        assert_eq!(call_name("com.tinyspeck.slackmacgap", None), "Slack call");
+        assert_eq!(call_name("com.google.Chrome", Some("Google Meet")), "Google Meet");
+        assert_eq!(call_name("com.google.Chrome", None), "Google Chrome call");
+        assert_eq!(call_name("com.apple.Safari", None), "Safari call");
     }
 
     #[test]

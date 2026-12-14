@@ -46,6 +46,7 @@ pub mod import;
 // Meeting detection: call state machine and browser meeting URL matcher
 pub mod detection_flow;
 pub mod meeting_detection;
+pub mod meeting_detector;
 
 pub use devices::{
     default_input_device, default_output_device, device_from_id, get_device_and_config, list_audio_devices,
