@@ -42,6 +42,9 @@ pub mod constants;
 // Audio file selection and validation for the import (the import job runs in the Python sidecar)
 pub mod import;
 
+// Meeting detection: call state machine and browser meeting URL matcher
+pub mod meeting_detection;
+
 pub use devices::{
     default_input_device, default_output_device, device_from_id, get_device_and_config, list_audio_devices,
     parse_audio_device, trigger_audio_permission,
