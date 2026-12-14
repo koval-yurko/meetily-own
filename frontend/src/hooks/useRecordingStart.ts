@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { AUTO_START_KEYS, AUTO_START_EVENT, canAutoStart, markDetectedRecording, reportAutoStartFailure, takeAutoStartRequest } from '@/lib/auto-start';
 import { useTranscripts } from '@/contexts/TranscriptContext';
 import { useSidebar } from '@/components/Sidebar/SidebarProvider';
 import { useConfig } from '@/contexts/ConfigContext';
@@ -36,6 +37,8 @@ export function useRecordingStart(
   setIsRecording: (value: boolean) => void,
 ): UseRecordingStartReturn {
   const [isAutoStarting, setIsAutoStarting] = useState(false);
+  // Bumped by a start request that arrives while this page is open (recording_control.rs).
+  const [autoStartRequests, setAutoStartRequests] = useState(0);
 
   // Synchronous latch: a rapid double-click re-enters handleRecordingStart
   // before any state update lands, so an async/state guard can't stop it.
@@ -44,7 +47,7 @@ export function useRecordingStart(
   const { clearTranscripts, setMeetingTitle } = useTranscripts();
   const { setIsMeetingActive } = useSidebar();
   const { selectedDevices } = useConfig();
-  const { setStatus } = useRecordingState();
+  const { status, setStatus } = useRecordingState();
 
   // Generate meeting title with timestamp
   const generateMeetingTitle = useCallback(() => {
@@ -65,6 +68,7 @@ export function useRecordingStart(
       return;
     }
     isStartingRef.current = true;
+    markDetectedRecording(sessionStorage, false); // a manual start clears any old detected mark
     try {
       console.log('handleRecordingStart called');
 
@@ -131,17 +135,18 @@ export function useRecordingStart(
   useEffect(() => {
     const checkAutoStartRecording = async () => {
       if (typeof window !== 'undefined') {
-        const shouldAutoStart = sessionStorage.getItem('autoStartRecording');
-        if (shouldAutoStart === 'true' && !isRecording && !isAutoStarting) {
+        // While the previous recording still saves, the keys stay set and the start runs once the status changes.
+        if (sessionStorage.getItem(AUTO_START_KEYS.flag) === 'true' && canAutoStart(status, isRecording, isAutoStarting)) {
+          const request = takeAutoStartRequest(sessionStorage)!; // reads and clears the keys
           console.log('Auto-starting recording from navigation...');
           setIsAutoStarting(true);
-          sessionStorage.removeItem('autoStartRecording'); // Clear the flag
+          markDetectedRecording(sessionStorage, request.detected);
 
           // Start the actual backend recording
           try {
             sessionStorage.removeItem(TRANSCRIPTION_UNAVAILABLE_KEY);
             // Generate meeting title
-            const generatedMeetingTitle = generateMeetingTitle();
+            const generatedMeetingTitle = request.title ?? generateMeetingTitle();
 
             // Set STARTING status before initiating backend recording
             setStatus(RecordingStatus.STARTING, 'Initializing recording...');
@@ -176,7 +181,7 @@ export function useRecordingStart(
                 ? TRANSCRIPTION_RUNTIME_USER_MESSAGE
                 : errorMsg);
               if (!isRuntimeError) {
-                alert(`Failed to start recording.\n\n${errorMsg}`);
+                await reportAutoStartFailure(request.detected, errorMsg);
               }
             }
             Analytics.trackButtonClick('start_recording_error', 'sidebar_auto');
@@ -191,6 +196,8 @@ export function useRecordingStart(
   }, [
     isRecording,
     isAutoStarting,
+    status,
+    autoStartRequests,
     selectedDevices,
     generateMeetingTitle,
     setMeetingTitle,
@@ -199,6 +206,12 @@ export function useRecordingStart(
     setIsMeetingActive,
     setStatus,
   ]);
+
+  useEffect(() => {
+    const onRequest = () => setAutoStartRequests(n => n + 1);
+    window.addEventListener(AUTO_START_EVENT, onRequest);
+    return () => window.removeEventListener(AUTO_START_EVENT, onRequest);
+  }, []);
 
   // Listen for direct recording trigger from sidebar when already on home page
   useEffect(() => {
@@ -210,6 +223,7 @@ export function useRecordingStart(
 
       console.log('Direct start from sidebar');
       setIsAutoStarting(true);
+      takeAutoStartRequest(sessionStorage); // an older request waiting for a save must not start after this recording
 
       try {
         sessionStorage.removeItem(TRANSCRIPTION_UNAVAILABLE_KEY);

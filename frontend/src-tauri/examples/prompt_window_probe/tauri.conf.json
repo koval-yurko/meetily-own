@@ -1,0 +1,8 @@
+{
+  "productName": "PromptWindowProbe",
+  "identifier": "com.meetily-own.prompt-window-probe",
+  "version": "0.0.0",
+  "build": { "frontendDist": "." },
+  "app": { "windows": [], "security": { "csp": null } },
+  "bundle": { "icon": ["../../icons/icon.png"] }
+}

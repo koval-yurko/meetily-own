@@ -16,6 +16,7 @@ export interface RecordingPreferences {
   file_format: string;
   preferred_mic_device: string | null;
   preferred_system_device: string | null;
+  meeting_detection_enabled: boolean;
 }
 
 interface RecordingSettingsProps {
@@ -29,7 +30,8 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
     file_format: 'mp4',
     device_selection_version: [1, 1],
     preferred_mic_device: null,
-    preferred_system_device: null
+    preferred_system_device: null,
+    meeting_detection_enabled: true
   });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -113,6 +115,14 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
     });
   };
 
+  const handleMeetingDetectionToggle = async (enabled: boolean) => {
+    await savePreferences(
+      { ...preferences, meeting_detection_enabled: enabled },
+      enabled ? 'Call detection turned on' : 'Call detection turned off',
+      'Failed to save the call detection setting'
+    );
+  };
+
   const handleOpenFolder = async () => {
     try {
       await invoke('open_recordings_folder');
@@ -138,7 +148,7 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
     }
   };
 
-  const savePreferences = async (prefs: RecordingPreferences) => {
+  const savePreferences = async (prefs: RecordingPreferences, successMessage?: string, errorMessage = 'Failed to save device preferences') => {
     setSaving(true);
     try {
       await invoke('set_recording_preferences', { preferences: prefs });
@@ -146,6 +156,11 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
       setPreferences(saved);
       setSelectedDevices({ micDevice: saved.preferred_mic_device, systemDevice: saved.preferred_system_device });
       onSave?.(saved);
+
+      if (successMessage) {
+        toast.success(successMessage);
+        return;
+      }
 
       // Show success toast with device details
       const micDevice = prefs.preferred_mic_device ? cachedDeviceLabel(prefs.preferred_mic_device) : 'Default';
@@ -155,7 +170,7 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
       });
     } catch (error) {
       console.error('Failed to save recording preferences:', error);
-      toast.error("Failed to save device preferences", {
+      toast.error(errorMessage, {
         description: error instanceof Error ? error.message : String(error)
       });
     } finally {
@@ -244,6 +259,23 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
         <Switch
           checked={showRecordingNotification}
           onCheckedChange={handleNotificationToggle}
+        />
+      </div>
+
+      {/* Meeting Detection Toggle */}
+      <div className="flex items-center justify-between p-4 border rounded-lg">
+        <div className="flex-1">
+          <div className="font-medium">Detect calls</div>
+          <div className="text-sm text-gray-600">
+            Ask to record when a call starts in Zoom, Teams, Slack, Chrome or Safari
+          </div>
+        </div>
+        <Switch
+          id="meeting-detection"
+          aria-label="Detect calls"
+          checked={preferences.meeting_detection_enabled}
+          onCheckedChange={handleMeetingDetectionToggle}
+          disabled={saving}
         />
       </div>
 

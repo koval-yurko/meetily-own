@@ -434,6 +434,7 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
     // mic-recovery budget). Shared with the other start path — see helper.
     finalize_recording_start();
     drop(engine_lifecycle_guard);
+    crate::call_windows::recording_started(&app);
 
     // Start optimized parallel transcription task and store handle
     let task_handle = transcription::start_transcription_task(app.clone(), transcription_receiver);
@@ -577,6 +578,7 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
     // mic-recovery budget). Shared with the other start path — see helper.
     finalize_recording_start();
     drop(engine_lifecycle_guard);
+    crate::call_windows::recording_started(&app);
 
     // Start optimized parallel transcription task and store handle
     let task_handle = transcription::start_transcription_task(app.clone(), transcription_receiver);
@@ -905,6 +907,7 @@ async fn stop_recording_for_session<R: Runtime>(
     info!("🔍 Setting IS_RECORDING to false");
     IS_RECORDING.store(false, Ordering::SeqCst);
     // IS_RECORDING_STOPPING is cleared by _stopping_guard on scope exit.
+    crate::call_windows::recording_stopped(&app);
 
     // Step 4.5: Prepare metadata for frontend (NO database save)
     // NOTE: We do NOT save to database here. The frontend will save after all transcripts are displayed.

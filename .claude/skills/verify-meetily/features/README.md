@@ -37,6 +37,7 @@ Each feature file has an H1 title, 1 paragraph, then exactly these H2 sections: 
 | Meetings list and details | [meetings.md](./meetings.md) | `meetings-list`, `meetings-open`, export (copy), `meetings-search`, `meetings-rename`, `meetings-delete` proven 2026-12-11 (Phase 2, through the Python API) |
 | Generate a summary | [summary.md](./summary.md) | `summary-llm-settings`, `summary-generate`, `summary-error` proven 2026-12-11 (Phase 3, fake LLM server and the own endpoint) |
 | Settings | [settings.md](./settings.md) | `settings-open`, `settings-general` proven 2026-12-13 (needs onboarding completed) |
+| Meeting detection | [meeting-detection.md](./meeting-detection.md) | All sub-features proven 2026-12-14 in the dev build with a fake Zoom bundle and a full-screen TextEdit; real calls and browsers not yet |
 | Install a release and update it | [release-update.md](./release-update.md) | `release-install`, `release-sidecar`, `release-permissions`, `release-sidecar-stop` proven 2026-12-11 with v0.6.13 |
 
 "Import Audio" (sidebar upload icon, beta flag `importAndRetranscribe`, default on) was proven 2026-12-12: "Select Audio File" opens the native macOS panel; drive it with Cmd+Shift+G, type the path, Return twice (see recording.md). The validation uses ffmpeg, so an M4A made by `say --file-format=m4af` imports as it is. The tray menu and the Notes page (`/notes`) are not mapped either.

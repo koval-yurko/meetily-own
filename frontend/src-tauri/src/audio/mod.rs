@@ -19,6 +19,7 @@ pub mod stream;
 pub mod recording_manager;
 pub mod recording_commands;
 pub mod recording_preferences;
+pub mod recording_folder;
 pub mod recording_saver;
 pub mod incremental_saver;  // NEW: Incremental audio saving with checkpoints
 pub mod simple_level_monitor;
@@ -36,6 +37,11 @@ pub mod constants;
 
 // Audio file selection and validation for the import (the import job runs in the Python sidecar)
 pub mod import;
+
+// Meeting detection: call state machine and browser meeting URL matcher
+pub mod detection_flow;
+pub mod meeting_detection;
+pub mod meeting_detector;
 
 pub use devices::{
     default_input_device, default_output_device, device_from_id, get_device_and_config, list_audio_devices,

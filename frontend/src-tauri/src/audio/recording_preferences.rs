@@ -27,6 +27,12 @@ pub struct RecordingPreferences {
     pub preferred_system_device: Option<String>,
     #[serde(default)]
     pub system_audio_backend: Option<String>,
+    #[serde(default = "default_true")]
+    pub meeting_detection_enabled: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for RecordingPreferences {
@@ -41,6 +47,7 @@ impl Default for RecordingPreferences {
             preferred_mic_device: None,
             preferred_system_device: None,
             system_audio_backend: Some("coreaudio".to_string()),
+            meeting_detection_enabled: true,
         }
     }
 }
@@ -787,5 +794,22 @@ mod device_preference_tests {
         normalize_device_preferences(&mut prefs, &[AudioDevice::new("BlackHole".into(), DeviceType::Output)]);
         assert_eq!(prefs.preferred_system_device.as_deref(), Some("BlackHole"));
         assert_eq!(prefs.device_selection_version[1], 1);
+    }
+}
+
+#[cfg(test)]
+mod meeting_detection_tests {
+    use super::*;
+
+    #[test]
+    fn old_preferences_json_turns_meeting_detection_on() {
+        let json = r#"{"save_folder":"/tmp/r","auto_save":true,"file_format":"mp4"}"#;
+        let p: RecordingPreferences = serde_json::from_str(json).unwrap();
+        assert!(p.meeting_detection_enabled);
+    }
+
+    #[test]
+    fn default_preferences_turn_meeting_detection_on() {
+        assert!(RecordingPreferences::default().meeting_detection_enabled);
     }
 }

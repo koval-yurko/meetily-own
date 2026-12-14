@@ -196,6 +196,18 @@ def test_summary_of_a_short_meeting(app_client, llm):
     assert [e["status"] for e in events(c, c.meeting_id)] == ["completed"]
 
 
+def test_summary_keeps_a_kept_title(app_client, llm):
+    c = app_client
+    configure(c, llm)
+    c.post("/meetings", json={"meeting_title": "Zoom call", "keep_title": True, "transcripts": [
+        {"text": "The budget report is late.", "timestamp": "10:00", "audio_start_time": 1.0}]})
+    c.meeting_id = c.get("/meetings").json()[0]["id"]
+    _, evs = run(c, summary_language="en")
+    assert evs[-1]["status"] == "completed"
+    assert evs[-1]["meetingName"] == "Zoom call"
+    assert c.get(f"/meetings/{c.meeting_id}").json()["title"] == "Zoom call"
+
+
 def test_summary_in_another_language_is_translated(app_client, llm):
     configure(app_client, llm)
     _, evs = run(app_client, summary_language="de")

@@ -9,6 +9,7 @@ These instructions apply to AI coding agents working in this repository.
 - Transcription and summaries use external services through the Python sidecar (`python-backend/`): the STT-B gateway (live `/v1/listen` and batch) and an OpenAI-compatible LLM. The app downloads and runs no model. Rust streams the VAD speech chunks to the sidecar (`WS /transcribe`).
 - Frontend code invokes Tauri commands; Rust emits events that update frontend state. Preserve existing command contracts, event payloads, and state ownership.
 - Rust does native work only. All data (database, first launch, legacy-database import, settings) belongs to the Python sidecar; do not add database code to Rust.
+- Native behavior preferences (recording devices and folder, notifications, onboarding status, meeting detection) stay in Rust `tauri-plugin-store` files, such as `recording_preferences.json`; only native code reads them.
 
 See [architecture and audio pipeline](docs/architecture.md), including [frontend/native communication](docs/architecture.md#frontend-and-native-communication) and [transcription and summaries](docs/architecture.md#transcription-and-summaries), and the [external STT and LLM interfaces](docs/architecture/model-interfaces.md).
 

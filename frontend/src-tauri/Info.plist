@@ -8,6 +8,8 @@
     <string>This application needs screen recording permission to capture system audio during meetings.</string>
     <key>NSAudioCaptureUsageDescription</key>
     <string>This application needs permission to capture system audio output for meeting transcription and recording.</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>Meetily reads the address of the open browser tab to name a detected call. It never saves the address.</string>
     <key>com.apple.security.device.audio-input</key>
     <true/>
 </dict>

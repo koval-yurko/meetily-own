@@ -3,13 +3,15 @@ import { backendFetch } from '@/services/backendService';
 import { toast } from 'sonner';
 import Analytics from '@/lib/analytics';
 
+export const DEFAULT_SUMMARY_TEMPLATE = 'standard_meeting';
+
 export function useTemplates() {
   const [availableTemplates, setAvailableTemplates] = useState<Array<{
     id: string;
     name: string;
     description: string;
   }>>([]);
-  const [selectedTemplate, setSelectedTemplate] = useState<string>('standard_meeting');
+  const [selectedTemplate, setSelectedTemplate] = useState<string>(DEFAULT_SUMMARY_TEMPLATE);
 
   // Fetch available templates on mount
   useEffect(() => {
