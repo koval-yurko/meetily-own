@@ -2,7 +2,6 @@
 //! Never shows or focuses the main window.
 use crate::audio::detection_flow::{DetectionFlow, FlowAction, PENDING_START_TIMEOUT};
 use crate::audio::meeting_detection::CallEvent;
-use crate::audio::recording_commands::StopOutcome;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -64,9 +63,13 @@ pub fn forget_end_window_folder<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
-/// Only a stop that really stopped the recording leads to the end window.
-fn keep_auto_stopped(result: &Result<StopOutcome, String>) -> bool {
-    matches!(result, Ok(StopOutcome::Stopped))
+/// The detector's stop: `auto_stopped` is set only by the callback the stop runs when it really stopped the recording,
+/// so a manual stop already running opens no end window (spec 5.2).
+async fn detected_stop<'a, Fut: std::future::Future>(
+    auto_stopped: &'a AtomicBool,
+    stop: impl FnOnce(Box<dyn FnOnce() + Send + 'a>) -> Fut,
+) -> Fut::Output {
+    stop(Box::new(move || auto_stopped.store(true, Ordering::SeqCst))).await
 }
 
 fn current_start_label<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
@@ -129,16 +132,13 @@ fn run_actions<R: Runtime>(app: &AppHandle<R>, actions: Vec<FlowAction>, name: &
             }
             FlowAction::StopDetected => {
                 log::info!("Meeting detection: the call ended, stopping the detected recording");
-                app.state::<CallFlow>().auto_stopped.store(true, Ordering::SeqCst);
                 let app = app.clone();
                 tauri::async_runtime::spawn(async move {
-                    let result = crate::recording_control::stop_recording_and_save(&app).await;
-                    match &result {
+                    let flow = app.state::<CallFlow>();
+                    let stop = |mark| crate::recording_control::stop_recording_and_save(&app, mark);
+                    match detected_stop(&flow.auto_stopped, stop).await {
                         Err(e) => log::error!("Meeting detection: stopping the detected recording failed: {e}"),
                         Ok(outcome) => log::info!("Meeting detection: stop outcome {outcome:?}"),
-                    }
-                    if !keep_auto_stopped(&result) {
-                        app.state::<CallFlow>().auto_stopped.store(false, Ordering::SeqCst);
                     }
                 });
             }
@@ -346,7 +346,21 @@ pub async fn detected_meeting_saved<R: Runtime>(
 
 #[cfg(test)]
 mod tests {
-    use super::{keep_auto_stopped, panel_y, prompt_url, should_run_delayed_stop, takes_focus_on_open, StopOutcome};
+    use super::{detected_stop, panel_y, prompt_url, should_run_delayed_stop, takes_focus_on_open};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[test]
+    fn the_detected_stop_marks_only_through_the_stop_callback() {
+        let auto_stopped = AtomicBool::new(false);
+        // Another stop already runs: the detector's stop never calls the mark, so nothing is marked (no pre-set).
+        let seen = tauri::async_runtime::block_on(detected_stop(&auto_stopped, |_mark| async {
+            auto_stopped.load(Ordering::SeqCst)
+        }));
+        assert!(!seen);
+        assert!(!auto_stopped.load(Ordering::SeqCst));
+        tauri::async_runtime::block_on(detected_stop(&auto_stopped, |mark| async move { mark() }));
+        assert!(auto_stopped.load(Ordering::SeqCst));
+    }
 
     #[test]
     fn delayed_stop_spares_a_newer_or_stopped_recording() {
@@ -359,14 +373,6 @@ mod tests {
     fn end_window_opens_below_the_start_window() {
         // The start panel is 110 pt high at y 40: the end panel starts under it.
         assert!(panel_y("call-end") >= panel_y("call-start-0") + 110.0);
-    }
-
-    #[test]
-    fn only_a_real_stop_keeps_the_end_window() {
-        assert!(keep_auto_stopped(&Ok(StopOutcome::Stopped)));
-        assert!(!keep_auto_stopped(&Ok(StopOutcome::AlreadyStopping)));
-        assert!(!keep_auto_stopped(&Ok(StopOutcome::NotActive)));
-        assert!(!keep_auto_stopped(&Err("failed".into())));
     }
 
     #[test]

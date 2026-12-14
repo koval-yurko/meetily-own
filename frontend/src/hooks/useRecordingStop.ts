@@ -3,7 +3,7 @@ import { useRouter } from 'next/navigation';
 import { TRANSCRIPTION_UNAVAILABLE_KEY } from '@/hooks/useModalState';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { afterRecordingSaved, takeDetectedRecording } from '@/lib/auto-start';
+import { afterRecordingSaved, beginSave, detectedSaveReport, finishStop, saveFailureNotice, takeDetectedRecording } from '@/lib/auto-start';
 import { requestAutoSummary } from '@/hooks/meeting-details/useSummaryGeneration';
 import { useConfig } from '@/contexts/ConfigContext';
 import { toast } from 'sonner';
@@ -134,10 +134,14 @@ export function useRecordingStop(
       return;
     }
     stopInProgressRef.current = true;
+    // A start requested now must not reload the page and abort this save (recording_control.rs).
+    beginSave(window as any);
 
     // The detected mark lives for one recording only: read it once here.
     const detected = takeDetectedRecording(sessionStorage);
     let detectedReported = false;
+    let savedMeetingId: string | null = null;
+    let postSaveScheduled = false;
     const reportDetectedSave = async (payload: { meetingId: string | null; error?: string }, folderPath: string | null, title: string) => {
       if (!detected || detectedReported) return;
       detectedReported = true;
@@ -271,6 +275,7 @@ export function useRecordingStop(
             console.error('No meeting_id in response:', responseData);
             throw new Error('No meeting ID received from save operation');
           }
+          savedMeetingId = meetingId;
 
           let shouldDetectSummaryLanguage = false;
           try {
@@ -351,18 +356,28 @@ export function useRecordingStop(
           });
 
           // Auto-navigate after a short delay with source parameter
+          postSaveScheduled = true;
           setTimeout(() => {
-            afterRecordingSaved(
-              sessionStorage,
-              isAutoSummary,
-              () => router.push(`/meeting-details?id=${meetingId}&source=recording${detailsQuery}`),
-              () => void requestAutoSummary(meetingId).catch(e => console.warn('Auto-summary request failed:', e)),
-            );
-            clearTranscripts()
-            Analytics.trackPageView('meeting_details');
+            try {
+              afterRecordingSaved(
+                sessionStorage,
+                window as any,
+                isAutoSummary,
+                window.location.pathname,
+                () => router.push(`/meeting-details?id=${meetingId}&source=recording${detailsQuery}`),
+                () => void requestAutoSummary(meetingId).catch(e => console.warn('Auto-summary request failed:', e)),
+                () => router.push('/'),
+              );
+            } catch (error) {
+              console.error('Post-save navigation failed:', error);
+            } finally {
+              // A failed navigation must not leave the stopped recording's state behind.
+              clearTranscripts()
+              Analytics.trackPageView('meeting_details');
 
-            // Reset to IDLE after navigation
-            setStatus(RecordingStatus.IDLE);
+              // Reset to IDLE after navigation
+              setStatus(RecordingStatus.IDLE);
+            }
           }, 2000);
           // Track meeting completion analytics
           try {
@@ -417,12 +432,13 @@ export function useRecordingStop(
 
         } catch (saveError) {
           console.error('Failed to save meeting to database:', saveError);
-          await reportDetectedSave({ meetingId: null, error: saveError instanceof Error ? saveError.message : 'Unknown error' }, folderPath, savedTitle);
-          setStatus(RecordingStatus.ERROR, saveError instanceof Error ? saveError.message : 'Unknown error');
-          toast.error('Failed to save meeting', {
-            description: saveError instanceof Error ? saveError.message : 'Unknown error'
-          });
-          throw saveError;
+          const message = saveError instanceof Error ? saveError.message : 'Unknown error';
+          await reportDetectedSave(detectedSaveReport(savedMeetingId, message), folderPath, savedTitle);
+          const notice = saveFailureNotice(savedMeetingId, message);
+          setStatus(RecordingStatus.ERROR, notice.description);
+          (savedMeetingId ? toast.warning : toast.error)(notice.title, { description: notice.description });
+          // The meeting exists: finish the stop normally, keeping the ERROR status with the 'saved, but' message.
+          if (!savedMeetingId) throw saveError;
         }
       } else {
         // No save needed, go back to IDLE
@@ -440,9 +456,10 @@ export function useRecordingStop(
     } finally {
       // Always reset the guard flag when done
       stopInProgressRef.current = false;
-      // Detected recording that ended without a saved meeting: tell native so it can keep the audio.
+      finishStop(postSaveScheduled, sessionStorage, window as any, window.location.pathname, () => router.push('/'));
+      // Detected recording not reported yet: tell native the saved meeting, or that none was saved so it can keep the audio.
       await reportDetectedSave(
-        { meetingId: null, error: 'The recording was not saved.' },
+        detectedSaveReport(savedMeetingId, null),
         sessionStorage.getItem('last_recording_folder_path'),
         sessionStorage.getItem('last_recording_meeting_name') || meetingTitle || 'New Meeting',
       );

@@ -4,7 +4,7 @@ const originals = await Promise.all(['@tauri-apps/api/core'].map(async path =>
 afterAll(() => { for (const [path, exports] of originals) mock.module(path, () => exports); });
 const invoke = mock(async (_cmd: string) => {});
 mock.module('@tauri-apps/api/core', () => ({ invoke }));
-const { afterRecordingSaved, canAutoStart, markDetectedRecording, reportAutoStartFailure, takeAutoStartRequest, takeDetectedRecording } =
+const { afterRecordingSaved, canAutoStart, beginSave, detectedSaveReport, endSave, finishStop, markDetectedRecording, openPendingStart, saveFailureNotice, reportAutoStartFailure, takeAutoStartRequest, takeDetectedRecording } =
   await import('../../src/lib/auto-start');
 const { RecordingStatus } = await import('../../src/contexts/RecordingStateContext');
 
@@ -76,16 +76,90 @@ test('a failed detected start shows a system notification, not an alert', async 
   }
 });
 
-test('after a save the meeting opens, or with a start pending the auto-summary is requested here', () => {
-  for (const [pending, autoSummary, expected] of [
-    [false, true, ['open']],
-    [true, true, ['summary']],
-    [true, false, []],
+test('after a save the meeting opens, or with a start pending the auto-summary is requested here and `/` opens', () => {
+  for (const [pending, autoSummary, pathname, expected] of [
+    [false, true, '/', ['open']],
+    [false, true, '/settings', ['open']],
+    [true, true, '/', ['summary']],
+    [true, false, '/', []],
+    [true, true, '/meeting-details', ['summary', 'home']],
+    [true, false, '/settings', ['home']],
   ] as const) {
     const s = memoryStorage();
     if (pending) s.setItem('autoStartRecording', 'true');
     const done: string[] = [];
-    afterRecordingSaved(s, autoSummary, () => done.push('open'), () => done.push('summary'));
+    const saves = { __meetilySavesInProgress: 1 };
+    afterRecordingSaved(s, saves, autoSummary, pathname, () => done.push('open'), () => done.push('summary'), () => done.push('home'));
+    expect(saves.__meetilySavesInProgress).toBe(0);
     expect(done).toEqual([...expected]);
+  }
+});
+
+test('a start that waited for a failed save opens `/` only from another page', () => {
+  for (const [pending, pathname, expected] of [[true, '/settings', ['home']], [true, '/', []], [false, '/settings', []]] as const) {
+    const s = memoryStorage();
+    if (pending) s.setItem('autoStartRecording', 'true');
+    const done: string[] = [];
+    openPendingStart(s, pathname, () => done.push('home'));
+    expect(done).toEqual([...expected]);
+  }
+});
+
+test('a detected save reports the saved meeting even when a later step failed', () => {
+  expect(detectedSaveReport('m1', 'toast failed')).toEqual({ meetingId: 'm1' });
+  expect(detectedSaveReport('m1', null)).toEqual({ meetingId: 'm1' });
+  expect(detectedSaveReport(null, 'db down')).toEqual({ meetingId: null, error: 'db down' });
+  expect(detectedSaveReport(null, null)).toEqual({ meetingId: null, error: 'The recording was not saved.' });
+});
+
+test('the save mark ends only after the post-save step opened `/`', () => {
+  const s = memoryStorage();
+  s.setItem('autoStartRecording', 'true');
+  const saves = { __meetilySavesInProgress: 1 };
+  const seen: number[] = [];
+  afterRecordingSaved(s, saves, false, '/settings', () => {}, () => {}, () => seen.push(saves.__meetilySavesInProgress));
+  expect(seen).toEqual([1]);
+  expect(saves.__meetilySavesInProgress).toBe(0);
+});
+
+test('two overlapping saves keep the mark until both end', () => {
+  const saves: { __meetilySavesInProgress?: number } = {};
+  beginSave(saves);
+  beginSave(saves);
+  endSave(saves);
+  expect(saves.__meetilySavesInProgress).toBe(1);
+  endSave(saves);
+  endSave(saves);
+  expect(saves.__meetilySavesInProgress).toBe(0);
+});
+
+test('a stop opens a waiting start itself unless the post-save step is scheduled', () => {
+  // [saved, post-save step scheduled]: a stop that saved nothing never schedules it.
+  for (const [saved, scheduled, expected] of [[true, true, []], [true, false, ['home']], [false, false, ['home']]] as const) {
+    const s = memoryStorage();
+    s.setItem('autoStartRecording', 'true');
+    const saves = { __meetilySavesInProgress: 1 };
+    const done: string[] = [];
+    finishStop(scheduled, s, saves, '/settings', () => done.push('home'));
+    expect(done, `saved ${saved}`).toEqual([...expected]);
+    expect(saves.__meetilySavesInProgress).toBe(scheduled ? 1 : 0);
+  }
+});
+
+test('a failure after the meeting was saved does not say the save failed', () => {
+  expect(saveFailureNotice('m1', 'refetch failed')).toEqual({
+    title: 'Meeting saved with a problem', description: 'The meeting was saved, but a later step failed: refetch failed',
+  });
+  expect(saveFailureNotice(null, 'db down')).toEqual({ title: 'Failed to save meeting', description: 'db down' });
+});
+
+test('the save mark ends even when the post-save step throws', () => {
+  for (const pending of [false, true]) {
+    const s = memoryStorage();
+    if (pending) s.setItem('autoStartRecording', 'true');
+    const saves = { __meetilySavesInProgress: 1 };
+    const fail = () => { throw new Error('navigation failed'); };
+    expect(() => afterRecordingSaved(s, saves, false, '/settings', fail, () => {}, fail)).toThrow('navigation failed');
+    expect(saves.__meetilySavesInProgress).toBe(0);
   }
 });
