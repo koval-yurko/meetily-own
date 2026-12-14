@@ -115,6 +115,13 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
     });
   };
 
+  const handleMeetingDetectionToggle = async (enabled: boolean) => {
+    await savePreferences(
+      { ...preferences, meeting_detection_enabled: enabled },
+      enabled ? 'Call detection turned on' : 'Call detection turned off'
+    );
+  };
+
   const handleOpenFolder = async () => {
     try {
       await invoke('open_recordings_folder');
@@ -140,7 +147,7 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
     }
   };
 
-  const savePreferences = async (prefs: RecordingPreferences) => {
+  const savePreferences = async (prefs: RecordingPreferences, successMessage?: string) => {
     setSaving(true);
     try {
       await invoke('set_recording_preferences', { preferences: prefs });
@@ -148,6 +155,11 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
       setPreferences(saved);
       setSelectedDevices({ micDevice: saved.preferred_mic_device, systemDevice: saved.preferred_system_device });
       onSave?.(saved);
+
+      if (successMessage) {
+        toast.success(successMessage);
+        return;
+      }
 
       // Show success toast with device details
       const micDevice = prefs.preferred_mic_device ? cachedDeviceLabel(prefs.preferred_mic_device) : 'Default';
@@ -259,7 +271,8 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
         </div>
         <Switch
           checked={preferences.meeting_detection_enabled}
-          onCheckedChange={(enabled) => savePreferences({ ...preferences, meeting_detection_enabled: enabled })}
+          onCheckedChange={handleMeetingDetectionToggle}
+          disabled={saving}
         />
       </div>
 
