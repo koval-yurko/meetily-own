@@ -1,7 +1,9 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { TRANSCRIPTION_UNAVAILABLE_KEY } from '@/hooks/useModalState';
+import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { DETECTED_RECORDING_KEY } from '@/lib/auto-start';
 import { toast } from 'sonner';
 import { useTranscripts } from '@/contexts/TranscriptContext';
 import { useSidebar } from '@/components/Sidebar/SidebarProvider';
@@ -253,12 +255,20 @@ export function useRecordingStop(
           last_transcript: freshTranscripts.length > 0 ? freshTranscripts[freshTranscripts.length - 1].text.substring(0, 30) + '...' : 'none',
         });
 
+        const detected = sessionStorage.getItem(DETECTED_RECORDING_KEY) === 'true';
+        const savedTitle = savedMeetingName || meetingTitle || 'New Meeting';  // PREFER savedMeetingName (backend source)
+        const reportDetectedSave = async (payload: { meetingId: string | null; error?: string }) => {
+          if (!detected) return;
+          sessionStorage.removeItem(DETECTED_RECORDING_KEY);
+          try {
+            await invoke('detected_meeting_saved', { ...payload, folderPath, title: savedTitle });
+          } catch (e) {
+            console.warn('detected_meeting_saved failed:', e);
+          }
+        };
+
         try {
-          const responseData = await storageService.saveMeeting(
-            savedMeetingName || meetingTitle || 'New Meeting',  // PREFER savedMeetingName (backend source)
-            freshTranscripts,
-            folderPath
-          );
+          const responseData = await storageService.saveMeeting(savedTitle, freshTranscripts, folderPath, detected);
 
           const meetingId = responseData.meeting_id;
           if (!meetingId) {
@@ -290,6 +300,7 @@ export function useRecordingStop(
             }
           }
 
+          await reportDetectedSave({ meetingId });
           console.log('✅ Successfully saved COMPLETE meeting with ID:', meetingId);
           console.log('   Transcripts:', freshTranscripts.length);
           console.log('   folder_path:', folderPath);
@@ -405,6 +416,7 @@ export function useRecordingStop(
 
         } catch (saveError) {
           console.error('Failed to save meeting to database:', saveError);
+          await reportDetectedSave({ meetingId: null, error: saveError instanceof Error ? saveError.message : 'Unknown error' });
           setStatus(RecordingStatus.ERROR, saveError instanceof Error ? saveError.message : 'Unknown error');
           toast.error('Failed to save meeting', {
             description: saveError instanceof Error ? saveError.message : 'Unknown error'

@@ -46,6 +46,7 @@ pub mod console_utils;
 pub mod doodle;
 pub mod notifications;
 pub mod onboarding;
+pub mod recording_control;
 pub mod tray;
 pub mod utils;
 

@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { AUTO_START_KEYS, DETECTED_RECORDING_KEY, takeAutoStartRequest } from '@/lib/auto-start';
 import { useTranscripts } from '@/contexts/TranscriptContext';
 import { useSidebar } from '@/components/Sidebar/SidebarProvider';
 import { useConfig } from '@/contexts/ConfigContext';
@@ -131,17 +132,17 @@ export function useRecordingStart(
   useEffect(() => {
     const checkAutoStartRecording = async () => {
       if (typeof window !== 'undefined') {
-        const shouldAutoStart = sessionStorage.getItem('autoStartRecording');
-        if (shouldAutoStart === 'true' && !isRecording && !isAutoStarting) {
+        if (sessionStorage.getItem(AUTO_START_KEYS.flag) === 'true' && !isRecording && !isAutoStarting) {
+          const request = takeAutoStartRequest(sessionStorage)!; // reads and clears the keys
           console.log('Auto-starting recording from navigation...');
           setIsAutoStarting(true);
-          sessionStorage.removeItem('autoStartRecording'); // Clear the flag
+          if (request.detected) sessionStorage.setItem(DETECTED_RECORDING_KEY, 'true');
 
           // Start the actual backend recording
           try {
             sessionStorage.removeItem(TRANSCRIPTION_UNAVAILABLE_KEY);
             // Generate meeting title
-            const generatedMeetingTitle = generateMeetingTitle();
+            const generatedMeetingTitle = request.title ?? generateMeetingTitle();
 
             // Set STARTING status before initiating backend recording
             setStatus(RecordingStatus.STARTING, 'Initializing recording...');
