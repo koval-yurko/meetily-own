@@ -299,16 +299,8 @@ impl RecordingState {
         }
     }
 
-    pub fn get_error_count(&self) -> u32 {
-        self.error_count.load(Ordering::SeqCst)
-    }
-
     pub fn get_recoverable_error_count(&self) -> u32 {
         self.recoverable_error_count.load(Ordering::SeqCst)
-    }
-
-    pub fn get_last_error(&self) -> Option<AudioError> {
-        self.last_error.lock().unwrap().clone()
     }
 
     pub fn has_fatal_error(&self) -> bool {

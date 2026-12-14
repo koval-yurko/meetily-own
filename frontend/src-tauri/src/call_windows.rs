@@ -269,6 +269,15 @@ pub fn close_call_window<R: Runtime>(app: &AppHandle<R>, label: &str) {
 }
 
 // The start-window commands act on the calling window's own label.
+/// A detected start failed in the hidden main window, where an alert would show nothing: tell the user with a system notification.
+#[tauri::command]
+pub fn detected_start_failed<R: Runtime>(app: AppHandle<R>) {
+    use tauri_plugin_notification::NotificationExt;
+    if let Err(e) = app.notification().builder().title("Meetily-Own").body("Meetily could not start recording the call.").show() {
+        log::warn!("Meeting detection: could not show the start-failure notification: {}", e);
+    }
+}
+
 #[tauri::command]
 pub async fn call_prompt_start<R: Runtime>(app: AppHandle<R>, window: WebviewWindow<R>, name: String) {
     if !with_flow(&app, |f| f.on_start_clicked(Instant::now())) {

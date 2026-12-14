@@ -3027,7 +3027,6 @@ dependencies = [
  "open",
  "posthog-rs",
  "rand 0.8.6",
- "realfft",
  "reqwest 0.11.27",
  "ringbuf",
  "rubato 0.15.0",

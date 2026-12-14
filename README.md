@@ -12,7 +12,7 @@ We want our own version of the app for these reasons:
 - **Our own releases and updates.** Each commit to `master` publishes a signed release, and the app updates from this repository.
 - **Installs next to Meetily.** The app has its own name, bundle identifier and data folder, so you can install both apps on the same Mac.
 
-The work is in progress. See the [refactor plan](docs/architecture/refactor-plan.md) and the [system design](docs/architecture/system-design.md).
+The refactor is finished (December 2026). See the [refactor plan](docs/architecture/refactor-plan.md) and the [system design](docs/architecture/system-design.md).
 
 ## Install
 
@@ -20,64 +20,43 @@ Download the latest `Meetily-Own_*_aarch64.dmg` from [Releases](https://github.c
 
 To build from source, see [Building](docs/BUILDING.md).
 
-## Key Features in Action
+Downloaded DMGs are signed with a Developer ID but not notarized. On the first start, macOS blocks the app. Open **System Settings → Privacy & Security**, click **Open Anyway** next to Meetily-Own, and confirm. You do this only once; updates inside the app do not show this warning.
 
-> This section shows the features from the original Meetily. Some of them changed in the refactor: local Whisper and Parakeet models and GPU acceleration are removed.
+## Features
 
+### Record and transcribe live
 
-### 🎯 Local Transcription
-
-Transcribe meetings entirely on your device using **Whisper** or **Parakeet** models. No cloud required.
-
-<p align="center">
-    <img src="docs/home.png" width="650" style="border-radius: 10px;" alt="Meetily Demo" />
-</p>
-
-### 📥 Import & Enhance `Beta`
-
-Import existing audio files to generate transcripts, or enhance to re-transcribe any recorded meeting with a different model or language, all processed locally.
-
-> Contributed by [Jeremi Joslin](https://github.com/jeremi), improved by [Vishnu P S](https://github.com/p-s-vishnu) and [Mohammed Safvan](https://github.com/mohammedsafvan)
+Record the microphone and the system audio together. The app saves the mixed audio as `audio.mp4` and sends the speech to your speech-to-text (STT) service, so the transcript shows while you talk. If the service is not available, the recording continues and you can re-transcribe the meeting later.
 
 <p align="center">
-    <img src="docs/meetily-export.gif" width="650" style="border-radius: 10px;" alt="Import and Enhance" />
+    <img src="docs/screenshots/recording.png" width="650" alt="A recording with its live transcript" />
 </p>
 
-### 🤖 AI-Powered Summaries
+### Summaries with your own LLM
 
-Generate meeting summaries with your choice of AI provider. **Ollama** (local) is recommended, with support for Claude, Groq, OpenRouter, and OpenAI.
+Generate a summary of a meeting with any OpenAI-compatible endpoint: a summary, key decisions and action items, from a template you choose. You can edit the summary and copy it.
 
 <p align="center">
-    <img src="docs/summary.png" width="650" style="border-radius: 10px;" alt="Summary generation" />
+    <img src="docs/screenshots/summary.png" width="650" alt="A meeting transcript with its summary" />
 </p>
+
+### Your services, your keys
+
+Set the STT gateway and the LLM endpoint in Settings. The API keys are stored in the macOS Keychain. Pin a default summary language and keep up to 5 languages for a quick switch, or let the app use the language of the transcript.
 
 <p align="center">
-    <img src="docs/editor1.png" width="650" style="border-radius: 10px;" alt="Editor Summary generation" />
+    <img src="docs/screenshots/settings-summary.png" width="650" alt="Summary settings" />
 </p>
 
-### 🔒 Privacy-First Design
+### Import and re-transcribe
 
-All data stays on your machine. Transcription models, recordings, and transcripts are stored locally.
+Import an audio file to make a new meeting: use **Import Audio** in the sidebar, or drop the file on the window. Import is not available while a recording runs.
 
-<p align="center">
-    <img src="docs/settings.png" width="650" style="border-radius: 10px;" alt="Local Transcription and storage" />
-</p>
+Re-transcribe a recorded meeting, for example with another language: use **Enhance** above the transcript. The new transcript replaces the old one. If the meeting has a summary, the app tells you to generate it again.
 
-### 🌐 Custom OpenAI Endpoint Support
+### Your data stays on your Mac
 
-Use your own OpenAI-compatible endpoint for AI summaries. Perfect for organizations with custom AI infrastructure or preferred providers.
-
-<p align="center">
-    <img src="docs/custom.png" width="650" style="border-radius: 10px;" alt="Custom OpenAI Endpoint Configuration" />
-</p>
-
-### 🎙️ Professional Audio Mixing
-
-Capture microphone and system audio simultaneously with intelligent ducking and clipping prevention.
-
-<p align="center">
-    <img src="docs/audio.png" width="650" style="border-radius: 10px;" alt="Device selection" />
-</p>
+The meetings database, the recordings and the transcripts stay on your Mac. The app sends audio only to your STT service and transcripts only to your LLM endpoint. Analytics are off until you turn them on.
 
 ## License
 

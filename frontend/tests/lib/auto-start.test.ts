@@ -1,9 +1,9 @@
 import { afterAll, expect, mock, test } from 'bun:test';
-const originals = await Promise.all(['@tauri-apps/plugin-notification'].map(async path =>
+const originals = await Promise.all(['@tauri-apps/api/core'].map(async path =>
   [path, { ...await import(path) }] as const));
 afterAll(() => { for (const [path, exports] of originals) mock.module(path, () => exports); });
-const sendNotification = mock((_options: { title: string; body: string }) => {});
-mock.module('@tauri-apps/plugin-notification', () => ({ sendNotification }));
+const invoke = mock(async (_cmd: string) => {});
+mock.module('@tauri-apps/api/core', () => ({ invoke }));
 const { afterRecordingSaved, canAutoStart, markDetectedRecording, reportAutoStartFailure, takeAutoStartRequest, takeDetectedRecording } =
   await import('../../src/lib/auto-start');
 const { RecordingStatus } = await import('../../src/contexts/RecordingStateContext');
@@ -64,13 +64,13 @@ test('a failed detected start shows a system notification, not an alert', async 
   globalThis.alert = alert;
   try {
     await reportAutoStartFailure(true, 'no mic');
-    expect(sendNotification).toHaveBeenCalledWith({ title: 'Meetily-Own', body: 'Meetily could not start recording the call.' });
+    expect(invoke).toHaveBeenCalledWith('detected_start_failed');
     expect(alert).not.toHaveBeenCalled();
 
-    sendNotification.mockClear();
+    invoke.mockClear();
     await reportAutoStartFailure(false, 'no mic');
     expect(alert).toHaveBeenCalledWith('Failed to start recording.\n\nno mic');
-    expect(sendNotification).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalled();
   } finally {
     globalThis.alert = originalAlert;
   }

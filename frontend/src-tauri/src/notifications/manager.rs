@@ -131,66 +131,6 @@ impl<R: Runtime> NotificationManager<R> {
         self.show_notification(notification).await
     }
 
-    /// Show a recording paused notification
-    pub async fn show_recording_paused(&self) -> Result<()> {
-        let settings = self.settings.read().await;
-        if !settings.notification_preferences.show_recording_paused {
-            return Ok(());
-        }
-
-        let notification = Notification::recording_paused();
-        self.show_notification(notification).await
-    }
-
-    /// Show a recording resumed notification
-    pub async fn show_recording_resumed(&self) -> Result<()> {
-        let settings = self.settings.read().await;
-        if !settings.notification_preferences.show_recording_resumed {
-            return Ok(());
-        }
-
-        let notification = Notification::recording_resumed();
-        self.show_notification(notification).await
-    }
-
-    /// Show a transcription complete notification
-    pub async fn show_transcription_complete(&self, file_path: Option<String>) -> Result<()> {
-        let settings = self.settings.read().await;
-        if !settings.notification_preferences.show_transcription_complete {
-            return Ok(());
-        }
-
-        let notification = Notification::transcription_complete(file_path);
-        self.show_notification(notification).await
-    }
-
-    /// Show a meeting reminder notification
-    pub async fn show_meeting_reminder(&self, minutes_until: u64, meeting_title: Option<String>) -> Result<()> {
-        let settings = self.settings.read().await;
-        if !settings.notification_preferences.show_meeting_reminders {
-            return Ok(());
-        }
-
-        // Check if this reminder time is enabled
-        if !settings.notification_preferences.meeting_reminder_minutes.contains(&minutes_until) {
-            return Ok(());
-        }
-
-        let notification = Notification::meeting_reminder(minutes_until, meeting_title);
-        self.show_notification(notification).await
-    }
-
-    /// Show a system error notification
-    pub async fn show_system_error(&self, error: String) -> Result<()> {
-        let settings = self.settings.read().await;
-        if !settings.notification_preferences.show_system_errors {
-            return Ok(());
-        }
-
-        let notification = Notification::system_error(error);
-        self.show_notification(notification).await
-    }
-
     /// Get current notification settings
     pub async fn get_settings(&self) -> NotificationSettings {
         self.settings.read().await.clone()

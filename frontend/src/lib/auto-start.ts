@@ -1,8 +1,9 @@
+import { invoke } from '@tauri-apps/api/core';
 import { RecordingStatus } from '@/contexts/RecordingStateContext';
 export const AUTO_START_KEYS = { flag: 'autoStartRecording', title: 'autoStartMeetingTitle', detected: 'autoStartDetected' } as const;
 /** Sent by recording_control.rs when the main window is already on `/`: a reload would abort a running save. */
 export const AUTO_START_EVENT = 'meetily-auto-start';
-export const DETECTED_RECORDING_KEY = 'detectedRecording';
+const DETECTED_RECORDING_KEY = 'detectedRecording';
 
 export function takeAutoStartRequest(storage: Storage): { title: string | null; detected: boolean } | null {
   const requested = storage.getItem(AUTO_START_KEYS.flag) === 'true';
@@ -35,8 +36,11 @@ export function canAutoStart(status: RecordingStatus, isRecording: boolean, isAu
 /** A detected start runs in the hidden main window, where an alert shows nothing: notify instead. */
 export async function reportAutoStartFailure(detected: boolean, errorMsg: string): Promise<void> {
   if (!detected) return alert(`Failed to start recording.\n\n${errorMsg}`);
-  const { sendNotification } = await import('@tauri-apps/plugin-notification');
-  sendNotification({ title: 'Meetily-Own', body: 'Meetily could not start recording the call.' });
+  try {
+    await invoke('detected_start_failed');
+  } catch (e) {
+    console.warn('Could not report the failed detected start:', e);
+  }
 }
 
 /**

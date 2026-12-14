@@ -480,11 +480,6 @@ impl AudioStreamManager {
         }
         count
     }
-
-    /// Check if any streams are active
-    pub fn has_active_streams(&self) -> bool {
-        self.microphone_stream.is_some() || self.system_stream.is_some()
-    }
 }
 
 impl Drop for AudioStreamManager {

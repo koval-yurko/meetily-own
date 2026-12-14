@@ -1,6 +1,5 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 // Removed unused import
 
 // Performance optimization: Conditional logging macros for hot paths
@@ -16,24 +15,9 @@ macro_rules! perf_debug {
     ($($arg:tt)*) => {};
 }
 
-#[cfg(debug_assertions)]
-#[allow(unused_macros)]
-macro_rules! perf_trace {
-    ($($arg:tt)*) => {
-        log::trace!($($arg)*)
-    };
-}
-
-#[cfg(not(debug_assertions))]
-macro_rules! perf_trace {
-    ($($arg:tt)*) => {};
-}
-
-// Make these macros available to other modules (AGENTS.md: use them for hot-path logs)
+// Make this macro available to other modules (AGENTS.md: use them for hot-path logs)
 #[allow(unused_imports)]
 pub(crate) use perf_debug;
-#[allow(unused_imports)]
-pub(crate) use perf_trace;
 
 // Re-export async logging macros for external use (removed due to macro conflicts)
 
@@ -43,7 +27,6 @@ pub mod api;
 pub mod audio;
 pub mod backend_sidecar;
 pub mod call_windows;
-pub mod console_utils;
 pub mod doodle;
 pub mod notifications;
 pub mod onboarding;
@@ -181,7 +164,6 @@ fn split_startup_logger<R: Runtime>(
         Ok((level, logger))
     })
 }
-static RECORDING_FLAG: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug, Deserialize)]
 struct RecordingArgs {
@@ -193,69 +175,6 @@ struct TranscriptionStatus {
     chunks_in_queue: usize,
     is_processing: bool,
     last_activity_ms: u64,
-}
-
-#[tauri::command]
-async fn start_recording<R: Runtime>(
-    app: AppHandle<R>,
-    mic_device_name: Option<String>,
-    system_device_name: Option<String>,
-    meeting_name: Option<String>,
-) -> Result<(), String> {
-    log_info!(
-        "Recording start requested; microphone_configured={}, system_audio_configured={}, meeting_name_configured={}",
-        mic_device_name.is_some(),
-        system_device_name.is_some(),
-        meeting_name.is_some()
-    );
-
-    if is_recording().await {
-        return Err("Recording already in progress".to_string());
-    }
-
-    // Call the actual audio recording system with meeting name
-    match audio::recording_commands::start_recording_with_devices_and_meeting(
-        app.clone(),
-        mic_device_name,
-        system_device_name,
-        meeting_name.clone(),
-    )
-    .await
-    {
-        Ok(_) => {
-            RECORDING_FLAG.store(true, Ordering::SeqCst);
-            tray::update_tray_menu(&app);
-
-            log_info!("Recording started successfully");
-
-            // Show recording started notification through NotificationManager
-            // This respects user's notification preferences
-            let notification_manager_state = app.state::<NotificationManagerState<R>>();
-            if let Err(e) = notifications::commands::show_recording_started_notification(
-                &app,
-                &notification_manager_state,
-                meeting_name.clone(),
-            )
-            .await
-            {
-                log_error!(
-                    "Failed to show recording started notification: {}",
-                    e
-                );
-            } else {
-                log_info!("Successfully showed recording started notification");
-            }
-
-            Ok(())
-        }
-        Err(e) => {
-            log_error!("Failed to start audio recording: {}", e);
-            if !is_recording().await {
-                call_windows::recording_stopped(&app); // a failed detected start must not block later prompts
-            }
-            Err(format!("Failed to start recording: {}", e))
-        }
-    }
 }
 
 #[tauri::command]
@@ -272,7 +191,6 @@ async fn stop_recording<R: Runtime>(app: AppHandle<R>, args: RecordingArgs) -> R
     .await
     {
         Ok(audio::recording_commands::StopOutcome::Stopped) => {
-            RECORDING_FLAG.store(false, Ordering::SeqCst);
             tray::update_tray_menu(&app);
 
             // Create the save directory if it doesn't exist
@@ -309,8 +227,6 @@ async fn stop_recording<R: Runtime>(app: AppHandle<R>, args: RecordingArgs) -> R
         Ok(outcome) => Ok(outcome),
         Err(e) => {
             log_error!("Failed to stop audio recording: {}", e);
-            // Still update the flag even if stopping failed
-            RECORDING_FLAG.store(false, Ordering::SeqCst);
             tray::update_tray_menu(&app);
             Err(format!("Failed to stop recording: {}", e))
         }
@@ -328,14 +244,6 @@ fn get_transcription_status() -> TranscriptionStatus {
         chunks_in_queue: 0,
         is_processing: false,
         last_activity_ms: 0,
-    }
-}
-
-#[tauri::command]
-fn read_audio_file(file_path: String) -> Result<Vec<u8>, String> {
-    match std::fs::read(&file_path) {
-        Ok(data) => Ok(data),
-        Err(e) => Err(format!("Failed to read audio file: {}", e)),
     }
 }
 
@@ -545,32 +453,23 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             backend_sidecar::get_backend_url,
             backend_sidecar::prepare_for_update,
-            start_recording,
             stop_recording,
             is_recording,
             get_transcription_status,
-            read_audio_file,
             doodle::doodle_sync,
             analytics::commands::init_analytics,
             analytics::commands::analytics_available,
             analytics::commands::disable_analytics,
             analytics::commands::track_event,
             analytics::commands::identify_user,
-            analytics::commands::track_meeting_started,
-            analytics::commands::track_recording_started,
-            analytics::commands::track_recording_stopped,
             analytics::commands::track_meeting_deleted,
-            analytics::commands::track_settings_changed,
             analytics::commands::track_feature_used,
             analytics::commands::is_analytics_enabled,
             analytics::commands::start_analytics_session,
             analytics::commands::end_analytics_session,
             analytics::commands::track_daily_active_user,
             analytics::commands::track_user_first_launch,
-            analytics::commands::is_analytics_session_active,
             analytics::commands::track_summary_generation_completed,
-            analytics::commands::track_summary_regenerated,
-            analytics::commands::track_model_changed,
             analytics::commands::track_custom_prompt_used,
             analytics::commands::track_analytics_enabled,
             analytics::commands::track_analytics_disabled,
@@ -588,15 +487,10 @@ pub fn run() {
             // Reload sync commands (retrieve transcript history and meeting name)
             audio::recording_commands::get_transcript_history,
             audio::recording_commands::get_recording_meeting_name,
-            // Playback device detection (Bluetooth warning)
-            audio::recording_commands::get_active_audio_output,
             // Audio recovery commands (for transcript recovery feature)
             audio::incremental_saver::recover_audio_from_checkpoints,
             audio::incremental_saver::cleanup_checkpoints,
             audio::incremental_saver::has_audio_checkpoints,
-            console_utils::show_console,
-            console_utils::hide_console,
-            console_utils::toggle_console,
             api::open_meeting_folder,
             api::open_external_url,
             audio::recording_preferences::get_recording_preferences,
@@ -610,6 +504,7 @@ pub fn run() {
             call_windows::call_prompt_begin_edit,
             call_windows::call_prompt_close_end,
             call_windows::detected_meeting_saved,
+            call_windows::detected_start_failed,
             audio::recording_preferences::get_current_audio_backend,
             audio::recording_preferences::set_audio_backend,
             audio::recording_preferences::get_audio_backend_info,

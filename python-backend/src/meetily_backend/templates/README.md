@@ -64,4 +64,4 @@ Custom templates override built-in templates with the same filename.
 
 ## Usage in Code
 
-`summary.py` in the Python sidecar loads them: `GET /templates` lists them, `GET /templates/{id}` gives the section titles, and `POST /summaries` takes a `template_id`. The PyInstaller build (`scripts/build-backend.sh`) bundles this folder.
+`summary.py` in the Python sidecar loads them: `GET /templates` lists them, and `POST /summaries` takes a `template_id`. The PyInstaller build (`scripts/build-backend.sh`) bundles this folder.

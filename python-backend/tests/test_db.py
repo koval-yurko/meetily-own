@@ -136,9 +136,7 @@ def test_search_context_is_cut_around_the_match(client):
 def test_settings_round_trip(client):
     assert client.get("/settings/model").json() is None
 
-    model = {"provider": "custom-openai", "model": "m", "whisperModel": "large-v3", "ollamaEndpoint": None}
-    assert client.put("/settings/model", json=model).status_code == 200
-    assert client.get("/settings/model").json() == model
+    assert client.put("/settings/model", json={"provider": "p", "model": "m"}).status_code == 405  # removed: /settings/llm writes it
     assert client.get("/settings/api-key/openai").status_code == 404  # removed: keys never leave the keychain
     assert client.get("/settings/transcript").status_code == 404  # removed in Phase 4: /settings/stt
 
@@ -160,9 +158,7 @@ def test_setup_creates_a_fresh_database_with_default_settings(tmp_path, no_homeb
     assert c.post("/database/setup").json() == {"status": "created"}
     assert c.get("/database/status").json()["exists"] is True
     assert c.get("/meetings").json() == []
-    assert c.get("/settings/model").json() == {
-        "provider": "custom-openai", "model": "", "whisperModel": "large-v3", "ollamaEndpoint": None,
-    }
+    assert c.get("/settings/model").json() == {"provider": "custom-openai", "model": ""}
     assert c.post("/database/setup").json() == {"status": "exists"}  # a 2nd call changes nothing
     assert sorted(p.name for p in data.iterdir()) == [DB_NAME]  # no .tmp file left
 

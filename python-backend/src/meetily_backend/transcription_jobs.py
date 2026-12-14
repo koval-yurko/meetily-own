@@ -7,7 +7,7 @@ rule 4), then transcripts.json and metadata.json in the meeting folder.
 
 1 job at a time (the service decodes 1 file at a time). Progress: Server-Sent Events.
 Routes: POST /imports, POST /retranscriptions, GET /transcriptions/{job}/events,
-POST /transcriptions/{job}/cancel, GET /transcriptions/active.
+POST /transcriptions/{job}/cancel.
 """
 
 import asyncio
@@ -74,10 +74,6 @@ def find_audio_file(folder: Path) -> Path:
 
 
 class JobError(Exception):
-    pass
-
-
-class Cancelled(Exception):
     pass
 
 
@@ -341,12 +337,6 @@ async def start_retranscription(body: RetranscribeRequest, request: Request, db=
 
     jobs.start(meeting_id, work)
     return {"job_id": meeting_id}
-
-
-@router.get("/transcriptions/active")
-def active_job(request: Request):
-    jobs = _jobs(request)
-    return {"job_id": next((j.id for j in jobs.jobs.values() if not j.done), None)}
 
 
 @router.get("/transcriptions/{job_id}/events")

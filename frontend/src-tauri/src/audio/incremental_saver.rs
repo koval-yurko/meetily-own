@@ -209,11 +209,6 @@ impl IncrementalAudioSaver {
     pub fn get_meeting_folder(&self) -> &PathBuf {
         &self.meeting_folder
     }
-
-    /// Get current checkpoint count
-    pub fn get_checkpoint_count(&self) -> u32 {
-        self.checkpoint_count
-    }
 }
 
 /// Audio recovery status for transcript recovery feature

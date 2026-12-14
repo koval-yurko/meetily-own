@@ -53,8 +53,6 @@ class LlmRequest:
 @dataclass
 class LlmResult:
     text: str
-    input_tokens: int | None = None  # the own endpoint reports 0: treated as unknown
-    output_tokens: int | None = None
     finish_reason: Literal["stop", "length", "other"] = "stop"
 
 
@@ -147,11 +145,8 @@ class OpenAICompatLLM:
         try:
             data = response.json()
             choice = data["choices"][0]
-            usage = data.get("usage") or {}
             return LlmResult(
                 text=choice["message"].get("content") or "",
-                input_tokens=usage.get("prompt_tokens") or None,
-                output_tokens=usage.get("completion_tokens") or None,
                 finish_reason=_finish(choice.get("finish_reason")),
             )
         except (ValueError, KeyError, IndexError, TypeError, AttributeError):

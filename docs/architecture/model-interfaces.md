@@ -296,7 +296,7 @@ There are no local models, so tests and the [verify-meetily skill](../../.claude
 
 - `python-backend/tests/fakes/fake_stt_server.py`: a small server with `GET /health`, `POST /v1/audio/transcriptions` (section 3.2) and the `/v1/listen` WebSocket (section 2.2: `Status`, partial and final `Results`, `Finalize`, `CloseStream`, `Metadata`, `Reconnect`, close codes). It can simulate a cold start and a dropped connection. It returns fixed text for known synthetic audio (made with `say`).
 - `python-backend/tests/fakes/fake_llm_server.py`: an OpenAI-compatible `/v1/models` and `/v1/chat/completions` that returns a fixed summary.
-- Contract tests run each adapter against the fakes. An optional suite runs against the real services when `RUN_SERVICE_TESTS=1` and the variables from [section 9](#9-local-env-variables) are set. CI does not run that suite.
+- Contract tests run each adapter against the fakes.
 
 These fakes sit exactly at the production boundary, the external service. Everything inside the app runs for real.
 
@@ -321,7 +321,6 @@ Rules:
 | `CLAUDE_OCP_KEY` | LLM | API key, sent as `Authorization: Bearer` |
 | `CLAUDE_OCP_MODEL` | LLM | A model id from `GET /v1/models`, for example `claude-sonnet-5-5` |
 | `CLAUDE_OCP_CONTEXT_TOKENS` | LLM | Optional context size for chunking |
-| `RUN_SERVICE_TESTS` | Test suite | `1` runs the contract tests against the real services |
 
 ---
 

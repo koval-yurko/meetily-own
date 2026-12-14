@@ -10,7 +10,7 @@ mock.module('@tauri-apps/api/core', () => ({
 }));
 mock.module('@tauri-apps/plugin-store', () => ({ load: async () => ({ get: async () => null, set: async () => {}, save: async () => {} }) }));
 const analytics = { getPersistentUserId: async () => 'u', track: async () => {} };
-mock.module('../../src/lib/analytics', () => ({ default: analytics, Analytics: analytics }));
+mock.module('../../src/lib/analytics', () => ({ default: analytics }));
 const { default: AnalyticsConsentSwitch } = await import('../../src/components/AnalyticsConsentSwitch');
 
 let renderer: ReactTestRenderer | undefined;

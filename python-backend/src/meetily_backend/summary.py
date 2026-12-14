@@ -275,7 +275,7 @@ def summary_state(db, meeting_id: str) -> dict:
         (meeting_id,),
     ).fetchone()
     state = {"status": "idle", "meetingName": title[0] if title else None, "meeting_id": meeting_id,
-             "start": None, "end": None, "data": None, "error": None}
+             "start": None, "end": None, "data": None, "error": None, "outdated": False}
     if row is None:
         return state
     data = None
@@ -290,7 +290,18 @@ def summary_state(db, meeting_id: str) -> dict:
     state.update(status=status, error=error, data=data,
                  start=to_rfc3339(row["start_time"]) if row["start_time"] else None,
                  end=to_rfc3339(row["end_time"]) if row["end_time"] else None)
+    state["outdated"] = status == "completed" and _transcript_newer(db, meeting_id, row["end_time"])
     return state
+
+
+def _transcript_newer(db, meeting_id: str, summary_end: str | None) -> bool:
+    """True when the transcript was written after the summary (a re-transcription replaced it).
+    Live rows keep a clock time such as "10:01", which does not parse: no hint for them."""
+    latest = db.execute("SELECT MAX(timestamp) FROM transcripts WHERE meeting_id = ?", (meeting_id,)).fetchone()[0]
+    try:
+        return bool(latest and summary_end) and datetime.fromisoformat(latest) > datetime.fromisoformat(to_rfc3339(summary_end))
+    except (ValueError, TypeError):  # not a full date, or no time zone
+        return False
 
 
 def _finish(db, meeting_id: str, start: str, status: str, error: str | None = None, result: dict | None = None,
@@ -554,15 +565,6 @@ def list_templates():
         except ValueError as e:
             log.warning("Skipping template %s: %s", tid, e)
     return out
-
-
-@router.get("/templates/{template_id}")
-def template_details(template_id: str):
-    try:
-        t = get_template(template_id)
-    except ValueError as e:
-        raise HTTPException(404, str(e)) from None
-    return {"id": template_id, "name": t["name"], "description": t["description"], "sections": [s["title"] for s in t["sections"]]}
 
 
 @router.post("/summaries", status_code=202)

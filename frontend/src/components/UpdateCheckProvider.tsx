@@ -1,6 +1,6 @@
 'use client'
 
-import React, { createContext, useContext, useState, useCallback, useEffect } from 'react';
+import React, { createContext, useState, useCallback, useEffect } from 'react';
 import { useUpdateCheck } from '@/hooks/useUpdateCheck';
 import { UpdateInfo } from '@/services/updateService';
 import { UpdateDialog } from './UpdateDialog';
@@ -67,12 +67,4 @@ export function UpdateCheckProvider({ children }: { children: React.ReactNode })
       />
     </UpdateCheckContext.Provider>
   );
-}
-
-export function useUpdateCheckContext() {
-  const context = useContext(UpdateCheckContext);
-  if (context === undefined) {
-    throw new Error('useUpdateCheckContext must be used within UpdateCheckProvider');
-  }
-  return context;
 }
