@@ -3,7 +3,9 @@ import { useRouter } from 'next/navigation';
 import { TRANSCRIPTION_UNAVAILABLE_KEY } from '@/hooks/useModalState';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { AUTO_START_KEYS, takeDetectedRecording } from '@/lib/auto-start';
+import { afterRecordingSaved, takeDetectedRecording } from '@/lib/auto-start';
+import { requestAutoSummary } from '@/hooks/meeting-details/useSummaryGeneration';
+import { useConfig } from '@/contexts/ConfigContext';
 import { toast } from 'sonner';
 import { useTranscripts } from '@/contexts/TranscriptContext';
 import { useSidebar } from '@/components/Sidebar/SidebarProvider';
@@ -71,6 +73,7 @@ export function useRecordingStop(
   } = useSidebar();
 
   const router = useRouter();
+  const { isAutoSummary } = useConfig();
 
   // Guard to prevent duplicate/concurrent stop calls (e.g., from UI and tray simultaneously)
   const stopInProgressRef = useRef(false);
@@ -359,10 +362,12 @@ export function useRecordingStop(
 
           // Auto-navigate after a short delay with source parameter
           setTimeout(() => {
-            // A start requested during the save (the next call) waits on this page for IDLE: stay here.
-            if (sessionStorage.getItem(AUTO_START_KEYS.flag) !== 'true') {
-              router.push(`/meeting-details?id=${meetingId}&source=recording${detailsQuery}`);
-            }
+            afterRecordingSaved(
+              sessionStorage,
+              isAutoSummary,
+              () => router.push(`/meeting-details?id=${meetingId}&source=recording${detailsQuery}`),
+              () => void requestAutoSummary(meetingId).catch(e => console.warn('Auto-summary request failed:', e)),
+            );
             clearTranscripts()
             Analytics.trackPageView('meeting_details');
 
@@ -456,6 +461,7 @@ export function useRecordingStop(
     setIsRecording,
     setIsRecordingDisabled,
     setStatus,
+    isAutoSummary,
     transcriptsRef,
     flushBuffer,
     clearTranscripts,

@@ -223,6 +223,7 @@ export function useRecordingStart(
 
       console.log('Direct start from sidebar');
       setIsAutoStarting(true);
+      takeAutoStartRequest(sessionStorage); // an older request waiting for a save must not start after this recording
 
       try {
         sessionStorage.removeItem(TRANSCRIPTION_UNAVAILABLE_KEY);

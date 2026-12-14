@@ -38,3 +38,12 @@ export async function reportAutoStartFailure(detected: boolean, errorMsg: string
   const { sendNotification } = await import('@tauri-apps/plugin-notification');
   sendNotification({ title: 'Meetily-Own', body: 'Meetily could not start recording the call.' });
 }
+
+/**
+ * After a save, the meeting page opens (and auto-summarizes). A start requested during the save waits on `/`,
+ * so the window stays there and the auto-summary is requested from here.
+ */
+export function afterRecordingSaved(storage: Storage, autoSummary: boolean, openMeeting: () => void, requestSummary: () => void): void {
+  if (storage.getItem(AUTO_START_KEYS.flag) !== 'true') openMeeting();
+  else if (autoSummary) requestSummary();
+}

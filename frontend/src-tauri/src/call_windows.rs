@@ -34,6 +34,13 @@ pub struct CallFlow {
     start_count: AtomicU32,
     /// The folder of the meeting in the open end window: the only folder Discard may delete.
     end_folder: Mutex<Option<String>>,
+    /// Bumped by every recording start: a delayed stop runs only for the recording it was meant for.
+    starts: AtomicU32,
+}
+
+/// The delayed stop of a start whose call already ended: skip it when a newer recording started or none runs.
+fn should_run_delayed_stop(captured: u32, current: u32, recording: bool) -> bool {
+    captured == current && recording
 }
 
 /// The call is over when the end window opens, so it takes the keyboard for the name; the start window never does on open.
@@ -78,6 +85,8 @@ pub fn start_detection<R: Runtime>(app: &AppHandle<R>) {
 
 /// Every recording start (recording_commands.rs): an open start window closes; a start whose call already ended stops.
 pub fn recording_started<R: Runtime>(app: &AppHandle<R>) {
+    let starts = |app: &AppHandle<R>| app.try_state::<CallFlow>().map_or(0, |s| s.starts.load(Ordering::SeqCst));
+    let captured = app.try_state::<CallFlow>().map_or(0, |s| s.starts.fetch_add(1, Ordering::SeqCst).wrapping_add(1));
     let (stop, actions): (Vec<_>, Vec<_>) =
         with_flow(app, |f| f.on_recording_started_elsewhere()).into_iter().partition(|a| *a == FlowAction::StopDetected);
     run_actions(app, actions, "");
@@ -85,7 +94,10 @@ pub fn recording_started<R: Runtime>(app: &AppHandle<R>) {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(STOP_AFTER_START_DELAY).await;
-            run_actions(&app, stop, "");
+            let recording = crate::audio::recording_commands::is_recording().await;
+            if should_run_delayed_stop(captured, starts(&app), recording) {
+                run_actions(&app, stop, "");
+            }
         });
     }
 }
@@ -325,7 +337,14 @@ pub async fn detected_meeting_saved<R: Runtime>(
 
 #[cfg(test)]
 mod tests {
-    use super::{keep_auto_stopped, panel_y, prompt_url, takes_focus_on_open, StopOutcome};
+    use super::{keep_auto_stopped, panel_y, prompt_url, should_run_delayed_stop, takes_focus_on_open, StopOutcome};
+
+    #[test]
+    fn delayed_stop_spares_a_newer_or_stopped_recording() {
+        assert!(should_run_delayed_stop(3, 3, true));
+        assert!(!should_run_delayed_stop(3, 4, true)); // a newer recording started within the delay
+        assert!(!should_run_delayed_stop(3, 3, false)); // already stopped by hand
+    }
 
     #[test]
     fn end_window_opens_below_the_start_window() {

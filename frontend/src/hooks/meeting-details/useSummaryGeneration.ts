@@ -19,6 +19,7 @@ import {
 } from '@/lib/summary-language-preferences';
 import { parseSummaryContent, readSummaryMetadata } from '@/lib/summary-content';
 import { backendFetch, jsonBody } from '@/services/backendService';
+import { DEFAULT_SUMMARY_TEMPLATE } from '@/hooks/meeting-details/useTemplates';
 
 function readSummary(meetingId: string): Promise<SummaryProcessResponse> {
   return backendFetch<SummaryProcessResponse>(`/summaries/${encodeURIComponent(meetingId)}`);
@@ -64,6 +65,73 @@ async function resolveSummaryLanguage(
     console.warn('Failed to detect transcript summary language:', err);
     return null;
   }
+}
+
+// Fetches ALL transcripts for summary generation
+async function fetchAllTranscripts(meetingId: string): Promise<Transcript[]> {
+  try {
+    console.log('📊 Fetching all transcripts for meeting:', meetingId);
+
+    // First, get total count by fetching first page
+    const firstPage = await backendFetch(`/meetings/${encodeURIComponent(meetingId)}/transcripts?limit=1&offset=0`) as { transcripts: Transcript[]; total_count: number; has_more: boolean };
+
+    const totalCount = firstPage.total_count;
+    console.log(`📊 Total transcripts in database: ${totalCount}`);
+
+    if (totalCount === 0) {
+      return [];
+    }
+
+    // Fetch all transcripts in one call
+    const allData = await backendFetch(`/meetings/${encodeURIComponent(meetingId)}/transcripts?limit=${totalCount}&offset=0`) as { transcripts: Transcript[]; total_count: number; has_more: boolean };
+
+    console.log(`✅ Fetched ${allData.transcripts.length} transcripts from database`);
+    return allData.transcripts;
+  } catch (error) {
+    console.error('❌ Error fetching all transcripts:', error);
+    toast.error('Failed to fetch transcripts for summary generation');
+    return [];
+  }
+}
+
+function buildSummaryTranscriptPayload(allTranscripts: Transcript[]) {
+  const formatTime = (seconds: number | undefined, fallbackTimestamp: string): string => {
+    if (seconds === undefined) {
+      return fallbackTimestamp;
+    }
+    const totalSecs = Math.floor(seconds);
+    return `[${Math.floor(totalSecs / 60).toString().padStart(2, '0')}:${(totalSecs % 60).toString().padStart(2, '0')}]`;
+  };
+
+  return {
+    transcriptText: allTranscripts
+      .map((transcript) => `${formatTime(transcript.audio_start_time, transcript.timestamp)} ${transcript.text}`)
+      .join('\n'),
+    transcriptTexts: allTranscripts.map((transcript) => transcript.text),
+  };
+}
+
+function postSummary(body: { meeting_id: string; text: string; template_id: string; custom_prompt: string; summary_language: string | null }) {
+  return backendFetch<ProcessTranscriptResponse>('/summaries', jsonBody('POST', body));
+}
+
+/**
+ * The details page's auto-summary for a meeting saved while the main window stays on `/` for the next start
+ * (useRecordingStop.ts): the same transcript, language and default template; the sidecar saves the result.
+ */
+export async function requestAutoSummary(meetingId: string): Promise<void> {
+  const llm = await backendFetch<{ model: string | null }>('/settings/llm');
+  if (!llm.model) return;
+  const transcripts = await fetchAllTranscripts(meetingId);
+  if (!transcripts.length) return;
+  const { transcriptText, transcriptTexts } = buildSummaryTranscriptPayload(transcripts);
+  await postSummary({
+    meeting_id: meetingId,
+    text: transcriptText,
+    template_id: DEFAULT_SUMMARY_TEMPLATE,
+    custom_prompt: '',
+    summary_language: await resolveSummaryLanguage(meetingId, transcriptTexts),
+  });
 }
 
 type SummaryStatus = 'idle' | 'processing' | 'summarizing' | 'regenerating' | 'completed' | 'error';
@@ -380,13 +448,13 @@ export function useSummaryGeneration({
         return;
       }
 
-      const result = await backendFetch<ProcessTranscriptResponse>('/summaries', jsonBody('POST', {
+      const result = await postSummary({
         meeting_id: meeting.id,
         text: transcriptText,
         template_id: selectedTemplate,
         custom_prompt: customPrompt,
         summary_language: summaryLanguage,
-      }));
+      });
       const processId = result.process_id;
       if (!mountedRef.current || visibleMeetingIdRef.current !== meeting.id) return;
       if (generationId !== generationIdRef.current) {
@@ -412,50 +480,6 @@ export function useSummaryGeneration({
     startSummaryPolling,
     updateMeetingTitle,
   ]);
-
-  // Helper function to fetch ALL transcripts for summary generation
-  const fetchAllTranscripts = useCallback(async (meetingId: string): Promise<Transcript[]> => {
-    try {
-      console.log('📊 Fetching all transcripts for meeting:', meetingId);
-
-      // First, get total count by fetching first page
-      const firstPage = await backendFetch(`/meetings/${encodeURIComponent(meetingId)}/transcripts?limit=1&offset=0`) as { transcripts: Transcript[]; total_count: number; has_more: boolean };
-
-      const totalCount = firstPage.total_count;
-      console.log(`📊 Total transcripts in database: ${totalCount}`);
-
-      if (totalCount === 0) {
-        return [];
-      }
-
-      // Fetch all transcripts in one call
-      const allData = await backendFetch(`/meetings/${encodeURIComponent(meetingId)}/transcripts?limit=${totalCount}&offset=0`) as { transcripts: Transcript[]; total_count: number; has_more: boolean };
-
-      console.log(`✅ Fetched ${allData.transcripts.length} transcripts from database`);
-      return allData.transcripts;
-    } catch (error) {
-      console.error('❌ Error fetching all transcripts:', error);
-      toast.error('Failed to fetch transcripts for summary generation');
-      return [];
-    }
-  }, []);
-
-  const buildSummaryTranscriptPayload = useCallback((allTranscripts: Transcript[]) => {
-    const formatTime = (seconds: number | undefined, fallbackTimestamp: string): string => {
-      if (seconds === undefined) {
-        return fallbackTimestamp;
-      }
-      const totalSecs = Math.floor(seconds);
-      return `[${Math.floor(totalSecs / 60).toString().padStart(2, '0')}:${(totalSecs % 60).toString().padStart(2, '0')}]`;
-    };
-
-    return {
-      transcriptText: allTranscripts
-        .map((transcript) => `${formatTime(transcript.audio_start_time, transcript.timestamp)} ${transcript.text}`)
-        .join('\n'),
-      transcriptTexts: allTranscripts.map((transcript) => transcript.text),
-    };
-  }, []);
 
   const showPreflightError = useCallback((message: string) => {
     setSummaryError(message);
@@ -486,8 +510,6 @@ export function useSummaryGeneration({
       isRegeneration,
     });
   }, [
-    buildSummaryTranscriptPayload,
-    fetchAllTranscripts,
     isModelConfigLoading,
     meeting.id,
     modelConfig,
@@ -510,7 +532,7 @@ export function useSummaryGeneration({
       ...buildSummaryTranscriptPayload(allTranscripts),
       isRegeneration: true
     });
-  }, [meeting.id, fetchAllTranscripts, buildSummaryTranscriptPayload, processSummary]);
+  }, [meeting.id, processSummary]);
 
   // Public API: Stop ongoing summary generation
   const handleStopGeneration = useCallback(async () => {
