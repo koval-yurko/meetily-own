@@ -42,6 +42,7 @@ pub mod analytics;
 pub mod api;
 pub mod audio;
 pub mod backend_sidecar;
+pub mod call_windows;
 pub mod console_utils;
 pub mod doodle;
 pub mod notifications;
@@ -249,6 +250,9 @@ async fn start_recording<R: Runtime>(
         }
         Err(e) => {
             log_error!("Failed to start audio recording: {}", e);
+            if !is_recording().await {
+                call_windows::recording_stopped(&app); // a failed detected start must not block later prompts
+            }
             Err(format!("Failed to start recording: {}", e))
         }
     }
@@ -426,6 +430,9 @@ async fn start_recording_with_devices_and_meeting<R: Runtime>(
         }
         Err(e) => {
             log_error!("Failed to start recording via tauri command: {}", e);
+            if !is_recording().await {
+                call_windows::recording_stopped(&app); // a failed detected start must not block later prompts
+            }
             Err(e)
         }
     }
@@ -453,6 +460,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri_nspanel::init())
+        .manage(call_windows::CallFlow::default())
         .manage(Arc::new(RwLock::new(
             None::<notifications::manager::NotificationManager<tauri::Wry>>,
         )) as NotificationManagerState<tauri::Wry>)
@@ -480,6 +489,8 @@ pub fn run() {
             if let Err(e) = tray::create_tray(_app.handle()) {
                 log::error!("Failed to create system tray: {}", e);
             }
+
+            call_windows::start_detection(_app.handle());
 
             // Initialize notification system with proper defaults
             log::info!("Initializing notification system...");
@@ -593,6 +604,12 @@ pub fn run() {
             audio::recording_preferences::get_default_recordings_folder_path,
             audio::recording_preferences::open_recordings_folder,
             audio::recording_folder::delete_recording_folder,
+            // Meeting-detection start and end windows
+            call_windows::call_prompt_start,
+            call_windows::call_prompt_cancel,
+            call_windows::call_prompt_begin_edit,
+            call_windows::call_prompt_close_end,
+            call_windows::detected_meeting_saved,
             audio::recording_preferences::get_current_audio_backend,
             audio::recording_preferences::set_audio_backend,
             audio::recording_preferences::get_audio_backend_info,

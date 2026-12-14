@@ -11,6 +11,7 @@ import "sonner/dist/styles.css"
 import { useState, useEffect, useCallback } from 'react'
 import { listen, UnlistenFn } from '@tauri-apps/api/event'
 import { invoke } from '@tauri-apps/api/core'
+import { usePathname } from 'next/navigation'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { RecordingStateProvider } from '@/contexts/RecordingStateContext'
 import { TranscriptProvider } from '@/contexts/TranscriptContext'
@@ -61,7 +62,19 @@ function ConditionalImportDialog({
 
 // export { metadata } from './metadata'
 
-export default function RootLayout({
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  // The meeting-detection panels get no app shell: its providers would save recordings and handle tray events a second time.
+  if (usePathname()?.startsWith('/call-prompt')) {
+    return (
+      <html lang="en">
+        <body className={`${sourceSans3.variable} font-sans antialiased`}>{children}</body>
+      </html>
+    )
+  }
+  return <AppShell>{children}</AppShell>
+}
+
+function AppShell({
   children,
 }: {
   children: React.ReactNode

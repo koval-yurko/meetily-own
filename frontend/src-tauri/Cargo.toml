@@ -97,10 +97,10 @@ tauri-plugin-single-instance = "=2.3.7"
 
 # macOS-only app (Apple Silicon)
 cidre = { git = "https://github.com/yury/cidre", rev = "a9587fa", features = ["av"] }
+# Meeting-detection start and end windows: non-activating NSPanels that show over a full-screen call
+tauri-nspanel = "2.1.1"
 
 [dev-dependencies]
 tempfile = "3.3.0"
 # Spike 4 example (prompt_window_probe) sets NSWindow flags; "app" adds the AppKit bindings for examples and tests only.
 cidre = { git = "https://github.com/yury/cidre", rev = "a9587fa", features = ["av", "app"] }
-# Spike 4: a real non-activating NSPanel for the prompt window (examples only for now)
-tauri-nspanel = "2.1.1"

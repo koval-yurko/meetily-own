@@ -45,11 +45,13 @@ impl DetectionFlow {
         }
     }
 
-    /// The prompt's app becomes the detected recording.
-    pub fn on_start_clicked(&mut self) {
-        if self.prompt_for.is_some() {
-            self.detected_for = self.prompt_for.take();
+    /// The prompt's app becomes the detected recording. False for a stale click (no prompt open): start nothing.
+    pub fn on_start_clicked(&mut self) -> bool {
+        if self.prompt_for.is_none() {
+            return false;
         }
+        self.detected_for = self.prompt_for.take();
+        true
     }
 
     /// Closes the prompt for this call only.
@@ -157,8 +159,8 @@ mod tests {
     fn stale_start_click_keeps_detected_recording() {
         let mut f = DetectionFlow::new();
         f.on_call(&started("zoom"), false);
-        f.on_start_clicked();
-        f.on_start_clicked();
+        assert!(f.on_start_clicked());
+        assert!(!f.on_start_clicked());
         assert_eq!(f.on_call(&ended("zoom"), true), vec![FlowAction::StopDetected]);
     }
 
