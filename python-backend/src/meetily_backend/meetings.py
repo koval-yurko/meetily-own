@@ -26,6 +26,7 @@ class NewMeeting(BaseModel):
     meeting_title: str
     transcripts: list[Segment]
     folder_path: str | None = None
+    keep_title: bool = False
 
 
 class Rename(BaseModel):
@@ -68,8 +69,8 @@ def create_meeting(body: NewMeeting, db=Depends(get_db)):
     created = now()
     with transaction(db):  # the meeting and all its segments, or nothing
         db.execute(
-            "INSERT INTO meetings (id, title, created_at, updated_at, folder_path) VALUES (?, ?, ?, ?, ?)",
-            (meeting_id, body.meeting_title, created, created, body.folder_path),
+            "INSERT INTO meetings (id, title, created_at, updated_at, folder_path, keep_title) VALUES (?, ?, ?, ?, ?, ?)",
+            (meeting_id, body.meeting_title, created, created, body.folder_path, body.keep_title),
         )
         db.executemany(
             "INSERT INTO transcripts (id, meeting_id, transcript, timestamp, audio_start_time, audio_end_time, duration)"
