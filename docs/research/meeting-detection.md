@@ -1,6 +1,6 @@
 # Meeting detection: plan and decisions
 
-Status: research and plan. No application code changed.
+Status: implemented on branch kanban/meeting-detection-04b5b2 (plan docs/superpowers/plans/2026-12-14-meeting-detection.md). Dev-build results: section 8, "Implementation check".
 Date: 2026-12-13.
 Source: [Retranscript analysis](retranscript-analysis.md).
 
@@ -186,6 +186,20 @@ Test on 2026-12-14 in the dev build (`control-meetily launch`), with the tray me
 - Run 3, the full cycle hidden: start after 2 min, 25 s of recording with speech, tray stop. The meeting was saved 8 s after the stop (new `meetings` row, 2 `transcripts` rows that match the speech, `audio.mp4` 25.8 s, `metadata.json`, `transcripts.json`). The window stayed hidden, TextEdit stayed active in full screen.
 - **Result:** macOS does not pause the hidden webview in a way that stops the start or the save. The detector can reuse the same start path and the `recording-stop-complete` save path, without `focus_main_window`.
 - The "Recording saved successfully" toast shows in the hidden window, so the user does not see it. The detector needs other feedback for a start and a stop (for example the tray state or a system notification).
+
+### Implementation check (2026-12-14, dev build)
+
+A fake app bundle with Zoom's id that records the microphone stood in for the call; a full-screen TextEdit stood in for the call window (recipe: `.claude/skills/verify-meetily/features/meeting-detection.md`).
+
+- Start window over the full-screen app 2-4 s after the call started; TextEdit stayed frontmost.
+- Pencil, then typing: the text went into the start window and not into TextEdit; TextEdit stayed frontmost (the panel becomes key without activating Meetily).
+- Start: the recording started in 1 s; no Meetily window visible; TextEdit stayed in full screen.
+- Call end: "Call ended" 8 s after the fake call stopped; the recording stopped and saved; the end window opened; TextEdit stayed frontmost. A detected meeting has `keep_title = 1`.
+- End window: typing works at once; Save renamed the meeting; Discard deleted the row and the recording folder.
+- A manual recording during a call: no start window, no automatic stop; saved with `keep_title = 0`.
+- "Detect calls" off: no start window (the call start is not even logged).
+- The panels need no capability entry (Tauri 2.11 checks the ACL only for plugin commands, an app ACL manifest or a remote origin): invoke and the sidecar fetch worked from both panels.
+- Not tested: real Zoom, Teams and Slack calls; browser calls and tab names (Automation prompt); the signed build; a second display.
 
 ### Not tested yet
 
