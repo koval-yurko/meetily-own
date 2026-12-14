@@ -2,7 +2,6 @@
 //! Never shows or focuses the main window.
 use crate::audio::detection_flow::{DetectionFlow, FlowAction, PENDING_START_TIMEOUT};
 use crate::audio::meeting_detection::CallEvent;
-use crate::audio::recording_commands::StopOutcome;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -62,11 +61,6 @@ pub fn forget_end_window_folder<R: Runtime>(app: &AppHandle<R>) {
     if let Some(s) = app.try_state::<CallFlow>() {
         *s.end_folder.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
-}
-
-/// Only a stop that really stopped the recording leads to the end window.
-fn keep_auto_stopped(result: &Result<StopOutcome, String>) -> bool {
-    matches!(result, Ok(StopOutcome::Stopped))
 }
 
 fn current_start_label<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
@@ -129,16 +123,13 @@ fn run_actions<R: Runtime>(app: &AppHandle<R>, actions: Vec<FlowAction>, name: &
             }
             FlowAction::StopDetected => {
                 log::info!("Meeting detection: the call ended, stopping the detected recording");
-                app.state::<CallFlow>().auto_stopped.store(true, Ordering::SeqCst);
                 let app = app.clone();
                 tauri::async_runtime::spawn(async move {
-                    let result = crate::recording_control::stop_recording_and_save(&app).await;
-                    match &result {
+                    // Marked only when this stop stopped the recording: a manual stop already running opens no end window.
+                    let mark = || app.state::<CallFlow>().auto_stopped.store(true, Ordering::SeqCst);
+                    match crate::recording_control::stop_recording_and_save(&app, mark).await {
                         Err(e) => log::error!("Meeting detection: stopping the detected recording failed: {e}"),
                         Ok(outcome) => log::info!("Meeting detection: stop outcome {outcome:?}"),
-                    }
-                    if !keep_auto_stopped(&result) {
-                        app.state::<CallFlow>().auto_stopped.store(false, Ordering::SeqCst);
                     }
                 });
             }
@@ -346,7 +337,7 @@ pub async fn detected_meeting_saved<R: Runtime>(
 
 #[cfg(test)]
 mod tests {
-    use super::{keep_auto_stopped, panel_y, prompt_url, should_run_delayed_stop, takes_focus_on_open, StopOutcome};
+    use super::{panel_y, prompt_url, should_run_delayed_stop, takes_focus_on_open};
 
     #[test]
     fn delayed_stop_spares_a_newer_or_stopped_recording() {
@@ -359,14 +350,6 @@ mod tests {
     fn end_window_opens_below_the_start_window() {
         // The start panel is 110 pt high at y 40: the end panel starts under it.
         assert!(panel_y("call-end") >= panel_y("call-start-0") + 110.0);
-    }
-
-    #[test]
-    fn only_a_real_stop_keeps_the_end_window() {
-        assert!(keep_auto_stopped(&Ok(StopOutcome::Stopped)));
-        assert!(!keep_auto_stopped(&Ok(StopOutcome::AlreadyStopping)));
-        assert!(!keep_auto_stopped(&Ok(StopOutcome::NotActive)));
-        assert!(!keep_auto_stopped(&Err("failed".into())));
     }
 
     #[test]

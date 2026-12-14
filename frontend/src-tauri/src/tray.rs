@@ -56,7 +56,7 @@ fn toggle_recording_handler<R: Runtime>(app: &AppHandle<R>) {
     let app_clone = app.clone();
     tauri::async_runtime::spawn(async move {
         if crate::is_recording().await {
-            let _ = crate::recording_control::stop_recording_and_save(&app_clone).await;
+            let _ = crate::recording_control::stop_recording_and_save(&app_clone, || {}).await;
         } else {
             crate::recording_control::start_recording_in_main_window(&app_clone, None, false);
         }
@@ -104,7 +104,7 @@ fn stop_recording_handler<R: Runtime>(app: &AppHandle<R>) {
     focus_main_window(app);
     let app_clone = app.clone();
     tauri::async_runtime::spawn(async move {
-        let _ = crate::recording_control::stop_recording_and_save(&app_clone).await;
+        let _ = crate::recording_control::stop_recording_and_save(&app_clone, || {}).await;
     });
 }
 
