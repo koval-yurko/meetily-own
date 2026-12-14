@@ -11,7 +11,16 @@ fn folder_inside(folder: &Path, root: &Path) -> bool {
     }
 }
 
-/// Delete a recording folder, only when it is inside the configured save folder.
+/// Only the folder shown in the end window may go, so another webview cannot delete other recordings.
+fn may_delete(end_window_folder: Option<&str>, folder: &str) -> Result<(), String> {
+    if end_window_folder == Some(folder) {
+        Ok(())
+    } else {
+        Err("Only the recording of the ended call can be deleted here.".into())
+    }
+}
+
+/// Delete the end window's recording folder, only when it is inside the configured save folder.
 #[tauri::command]
 pub async fn delete_recording_folder<R: Runtime>(
     app: AppHandle<R>,
@@ -20,7 +29,10 @@ pub async fn delete_recording_folder<R: Runtime>(
     let prefs = load_recording_preferences(&app)
         .await
         .map_err(|e| format!("Failed to load preferences: {}", e))?;
-    remove_if_inside(Path::new(&folder_path), &prefs.save_folder)
+    may_delete(crate::call_windows::end_window_folder(&app).as_deref(), &folder_path)?;
+    remove_if_inside(Path::new(&folder_path), &prefs.save_folder)?;
+    crate::call_windows::forget_end_window_folder(&app);
+    Ok(())
 }
 
 /// Ok when the folder does not exist (nothing to delete); Err, deleting nothing, when it is outside `root`.
@@ -56,6 +68,13 @@ mod tests {
         assert!(!folder_inside(other.path(), &root));
         assert!(!folder_inside(&root.join("../escape"), &root)); // exists, resolves outside
         assert!(!folder_inside(&root, &root));
+    }
+
+    #[test]
+    fn only_the_end_window_folder_may_be_deleted() {
+        assert!(may_delete(Some("/rec/Zoom call"), "/rec/Zoom call").is_ok());
+        assert!(may_delete(Some("/rec/Zoom call"), "/rec/Other").is_err());
+        assert!(may_delete(None, "/rec/Zoom call").is_err());
     }
 
     #[test]

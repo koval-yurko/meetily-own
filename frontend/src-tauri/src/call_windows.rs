@@ -1,6 +1,6 @@
 //! Meeting-detection start and end windows: non-activating panels over the call (spike 4, examples/prompt_window_probe.rs).
 //! Never shows or focuses the main window.
-use crate::audio::detection_flow::{DetectionFlow, FlowAction};
+use crate::audio::detection_flow::{DetectionFlow, FlowAction, PENDING_START_TIMEOUT};
 use crate::audio::meeting_detection::CallEvent;
 use crate::audio::recording_commands::StopOutcome;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -10,8 +10,8 @@ use tauri::{AppHandle, Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindo
 use tauri_nspanel::{tauri_panel, CollectionBehavior, ManagerExt, PanelLevel, StyleMask, WebviewWindowExt};
 
 const END: &str = "call-end";
-/// A detected start that has not become a recording by then is dropped (the main webview never started it).
-const PENDING_START_TIMEOUT: Duration = Duration::from_secs(30);
+/// A recording stopped because its call ended before it started: give the start time to finish its setup first.
+const STOP_AFTER_START_DELAY: Duration = Duration::from_secs(3);
 
 tauri_panel! {
     panel!(PromptPanel {
@@ -32,11 +32,29 @@ pub struct CallFlow {
     /// Each start window gets a new label, so a new prompt never reuses a window that is still closing.
     start_label: Mutex<String>,
     start_count: AtomicU32,
+    /// The folder of the meeting in the open end window: the only folder Discard may delete.
+    end_folder: Mutex<Option<String>>,
 }
 
 /// The call is over when the end window opens, so it takes the keyboard for the name; the start window never does on open.
 fn takes_focus_on_open(label: &str) -> bool {
     label == END
+}
+
+/// The end window opens under the start window's place, so a new start window never hides it.
+fn panel_y(label: &str) -> f64 {
+    if label == END { 160.0 } else { 40.0 }
+}
+
+/// The folder shown in the end window (delete_recording_folder).
+pub fn end_window_folder<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
+    app.try_state::<CallFlow>().and_then(|s| s.end_folder.lock().unwrap_or_else(|e| e.into_inner()).clone())
+}
+
+pub fn forget_end_window_folder<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(s) = app.try_state::<CallFlow>() {
+        *s.end_folder.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
 }
 
 /// Only a stop that really stopped the recording leads to the end window.
@@ -58,10 +76,18 @@ pub fn start_detection<R: Runtime>(app: &AppHandle<R>) {
     });
 }
 
-/// Every recording start (recording_commands.rs): an open start window closes.
+/// Every recording start (recording_commands.rs): an open start window closes; a start whose call already ended stops.
 pub fn recording_started<R: Runtime>(app: &AppHandle<R>) {
-    let actions = with_flow(app, |f| f.on_recording_started_elsewhere());
+    let (stop, actions): (Vec<_>, Vec<_>) =
+        with_flow(app, |f| f.on_recording_started_elsewhere()).into_iter().partition(|a| *a == FlowAction::StopDetected);
     run_actions(app, actions, "");
+    if !stop.is_empty() {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(STOP_AFTER_START_DELAY).await;
+            run_actions(&app, stop, "");
+        });
+    }
 }
 
 /// Every recording stop and every failed start: the detected recording is over.
@@ -153,6 +179,9 @@ fn open_panel<R: Runtime>(app: &AppHandle<R>, label: String, path: String) {
             }
             Err(e) => log::error!("Cannot update the {label} window: {e}"),
         }
+        if takes_focus_on_open(&label) {
+            make_key(app, label);
+        }
         return;
     }
     let x = app
@@ -164,7 +193,7 @@ fn open_panel<R: Runtime>(app: &AppHandle<R>, label: String, path: String) {
     let window = match WebviewWindowBuilder::new(app, &label, WebviewUrl::App(path.into()))
         .title("Meetily-Own")
         .inner_size(360.0, 110.0)
-        .position(x, 40.0)
+        .position(x, panel_y(&label))
         .decorations(false)
         .resizable(false)
         .always_on_top(true)
@@ -254,8 +283,11 @@ pub async fn call_prompt_cancel<R: Runtime>(app: AppHandle<R>, window: WebviewWi
 /// The pencil: the only moment the start panel takes the keyboard.
 #[tauri::command]
 pub async fn call_prompt_begin_edit<R: Runtime>(app: AppHandle<R>, window: WebviewWindow<R>) {
+    make_key(&app, window.label().to_string());
+}
+
+fn make_key<R: Runtime>(app: &AppHandle<R>, label: String) {
     let handle = app.clone();
-    let label = window.label().to_string();
     let _ = app.run_on_main_thread(move || {
         if let Ok(panel) = handle.get_webview_panel(&label) {
             panel.make_key_window();
@@ -265,6 +297,7 @@ pub async fn call_prompt_begin_edit<R: Runtime>(app: AppHandle<R>, window: Webvi
 
 #[tauri::command]
 pub async fn call_prompt_close_end<R: Runtime>(app: AppHandle<R>) {
+    forget_end_window_folder(&app); // a kept meeting's folder is no longer deletable
     close_call_window(&app, END);
 }
 
@@ -284,12 +317,21 @@ pub async fn detected_meeting_saved<R: Runtime>(
         log::info!("Detected recording stopped by hand: no end window");
         return;
     }
+    if let Some(s) = app.try_state::<CallFlow>() {
+        *s.end_folder.lock().unwrap_or_else(|e| e.into_inner()) = folder_path.clone();
+    }
     open_end_window(&app, meeting_id.as_deref(), folder_path.as_deref(), &title, error.as_deref());
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{keep_auto_stopped, prompt_url, takes_focus_on_open, StopOutcome};
+    use super::{keep_auto_stopped, panel_y, prompt_url, takes_focus_on_open, StopOutcome};
+
+    #[test]
+    fn end_window_opens_below_the_start_window() {
+        // The start panel is 110 pt high at y 40: the end panel starts under it.
+        assert!(panel_y("call-end") >= panel_y("call-start-0") + 110.0);
+    }
 
     #[test]
     fn only_a_real_stop_keeps_the_end_window() {

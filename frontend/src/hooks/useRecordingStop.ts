@@ -3,7 +3,7 @@ import { useRouter } from 'next/navigation';
 import { TRANSCRIPTION_UNAVAILABLE_KEY } from '@/hooks/useModalState';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { takeDetectedRecording } from '@/lib/auto-start';
+import { AUTO_START_KEYS, takeDetectedRecording } from '@/lib/auto-start';
 import { toast } from 'sonner';
 import { useTranscripts } from '@/contexts/TranscriptContext';
 import { useSidebar } from '@/components/Sidebar/SidebarProvider';
@@ -359,7 +359,10 @@ export function useRecordingStop(
 
           // Auto-navigate after a short delay with source parameter
           setTimeout(() => {
-            router.push(`/meeting-details?id=${meetingId}&source=recording${detailsQuery}`);
+            // A start requested during the save (the next call) waits on this page for IDLE: stay here.
+            if (sessionStorage.getItem(AUTO_START_KEYS.flag) !== 'true') {
+              router.push(`/meeting-details?id=${meetingId}&source=recording${detailsQuery}`);
+            }
             clearTranscripts()
             Analytics.trackPageView('meeting_details');
 

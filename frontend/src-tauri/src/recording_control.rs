@@ -4,6 +4,7 @@ use crate::tray::{set_tray_state, update_tray_menu_async, RecordingState};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 /// JS run in the main webview: set the auto-start keys, then navigate to `/`.
+/// Already on `/`: an event starts it instead, since a reload would abort a save still running there (useRecordingStart.ts).
 fn auto_start_script(title: Option<&str>, detected: bool) -> String {
     let mut js = String::from("sessionStorage.setItem('autoStartRecording', 'true');");
     if let Some(title) = title {
@@ -14,7 +15,7 @@ fn auto_start_script(title: Option<&str>, detected: bool) -> String {
     if detected {
         js.push_str("sessionStorage.setItem('autoStartDetected', 'true');");
     }
-    js.push_str("window.location.assign('/');");
+    js.push_str("if (window.location.pathname === '/') window.dispatchEvent(new Event('meetily-auto-start')); else window.location.assign('/');");
     js
 }
 
@@ -31,7 +32,7 @@ pub fn start_recording_in_main_window<R: Runtime>(app: &AppHandle<R>, title: Opt
 pub async fn stop_recording_and_save<R: Runtime>(app: &AppHandle<R>) -> Result<StopOutcome, String> {
     // Immediately show stopping state
     set_tray_state(app, RecordingState::Stopping);
-    log::info!("Tray: Stopping recording...");
+    log::info!("Stopping recording...");
 
     // Generate save path (same as RecordingControls.tsx)
     let data_dir = match app.path().app_data_dir() {
@@ -56,12 +57,12 @@ pub async fn stop_recording_and_save<R: Runtime>(app: &AppHandle<R>) -> Result<S
 
     match stop_result {
         Ok(StopOutcome::Stopped) => {
-            log::info!("Tray: Recording stopped successfully");
+            log::info!("Recording stopped");
 
             // Trigger frontend post-processing via event (works from any page)
             // (SQLite save, navigation, analytics)
             if let Err(e) = app.emit("recording-stop-complete", true) {
-                log::error!("Tray: Failed to emit recording-stop-complete event: {}", e);
+                log::error!("Failed to emit recording-stop-complete event: {}", e);
             }
             Ok(StopOutcome::Stopped)
         }
@@ -71,7 +72,7 @@ pub async fn stop_recording_and_save<R: Runtime>(app: &AppHandle<R>) -> Result<S
             Ok(StopOutcome::NotActive)
         }
         Err(e) => {
-            log::error!("Tray: Failed to stop recording: {}", e);
+            log::error!("Failed to stop recording: {}", e);
             // Revert tray state on error
             update_tray_menu_async(app).await;
             Err(e.to_string())
@@ -89,5 +90,7 @@ mod tests {
         assert!(js.contains(r#"'autoStartMeetingTitle', "a\"b');alert(1);//\nc""#));
         assert!(js.contains("autoStartDetected"));
         assert!(!auto_start_script(None, false).contains("autoStartMeetingTitle"));
+        // On `/` the page is not reloaded: the save of the previous recording keeps running.
+        assert!(js.contains("dispatchEvent(new Event('meetily-auto-start'))"));
     }
 }

@@ -115,3 +115,21 @@ test('a retried discard after a failed folder delete deletes only the folder', a
     'invoke call_prompt_close_end',
   ]);
 });
+
+const enter = (input: ReactTestInstance) => act(async () => { await input.props.onKeyDown({ key: 'Enter', preventDefault() {} }); });
+
+test('enter in the start name field starts', async () => {
+  const root = await render(<CallPrompt mode="start" name="Zoom call" />);
+  await press(button(root, 'Edit name'));
+  await act(async () => root.findByType('input').props.onChange({ target: { value: 'Standup' } }));
+  calls = [];
+  await enter(root.findByType('input'));
+  expect(calls).toEqual(['invoke call_prompt_start {"name":"Standup"}']);
+});
+
+test('enter in the end name field saves', async () => {
+  const root = await render(<CallPrompt mode="end" {...endProps} />);
+  await act(async () => root.findByType('input').props.onChange({ target: { value: 'Weekly sync' } }));
+  await enter(root.findByType('input'));
+  expect(calls).toEqual(['rename m1 Weekly sync', 'invoke call_prompt_close_end']);
+});

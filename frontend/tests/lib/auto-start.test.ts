@@ -1,5 +1,12 @@
-import { expect, test } from 'bun:test';
-import { markDetectedRecording, takeAutoStartRequest, takeDetectedRecording } from '../../src/lib/auto-start';
+import { afterAll, expect, mock, test } from 'bun:test';
+const originals = await Promise.all(['@tauri-apps/plugin-notification'].map(async path =>
+  [path, { ...await import(path) }] as const));
+afterAll(() => { for (const [path, exports] of originals) mock.module(path, () => exports); });
+const sendNotification = mock((_options: { title: string; body: string }) => {});
+mock.module('@tauri-apps/plugin-notification', () => ({ sendNotification }));
+const { canAutoStart, markDetectedRecording, reportAutoStartFailure, takeAutoStartRequest, takeDetectedRecording } =
+  await import('../../src/lib/auto-start');
+const { RecordingStatus } = await import('../../src/contexts/RecordingStateContext');
 
 function memoryStorage(): Storage {
   const data = new Map<string, string>();
@@ -39,4 +46,27 @@ test('a non-detected start clears an old mark', () => {
   markDetectedRecording(s, true);
   markDetectedRecording(s, false);
   expect(takeDetectedRecording(s)).toBe(false);
+});
+
+test('an auto-start waits while the previous recording is still stopping or saving', () => {
+  for (const status of [RecordingStatus.STOPPING, RecordingStatus.PROCESSING_TRANSCRIPTS, RecordingStatus.SAVING, RecordingStatus.COMPLETED]) {
+    expect(canAutoStart(status, false, false)).toBe(false);
+  }
+  expect(canAutoStart(RecordingStatus.IDLE, false, false)).toBe(true);
+  expect(canAutoStart(RecordingStatus.ERROR, false, false)).toBe(true);
+  expect(canAutoStart(RecordingStatus.IDLE, true, false)).toBe(false);
+  expect(canAutoStart(RecordingStatus.IDLE, false, true)).toBe(false);
+});
+
+test('a failed detected start shows a system notification, not an alert', async () => {
+  const alert = mock((_message?: string) => {});
+  globalThis.alert = alert;
+  await reportAutoStartFailure(true, 'no mic');
+  expect(sendNotification).toHaveBeenCalledWith({ title: 'Meetily-Own', body: 'Meetily could not start recording the call.' });
+  expect(alert).not.toHaveBeenCalled();
+
+  sendNotification.mockClear();
+  await reportAutoStartFailure(false, 'no mic');
+  expect(alert).toHaveBeenCalledWith('Failed to start recording.\n\nno mic');
+  expect(sendNotification).not.toHaveBeenCalled();
 });

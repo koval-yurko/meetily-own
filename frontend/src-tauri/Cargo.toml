@@ -98,7 +98,7 @@ tauri-plugin-single-instance = "=2.3.7"
 # macOS-only app (Apple Silicon)
 cidre = { git = "https://github.com/yury/cidre", rev = "a9587fa", features = ["av"] }
 # Meeting-detection start and end windows: non-activating NSPanels that show over a full-screen call
-tauri-nspanel = "2.1.1"
+tauri-nspanel = "=2.1.1"
 
 [dev-dependencies]
 tempfile = "3.3.0"

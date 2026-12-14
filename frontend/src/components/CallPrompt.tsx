@@ -12,6 +12,12 @@ export type CallPromptProps =
   | { mode: 'end'; meetingId: string | null; folderPath: string | null; title: string; error: string | null };
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const onEnter = (action: () => unknown) => (e: React.KeyboardEvent) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    action();
+  }
+};
 
 /** The meeting-detection panels: ask to record a detected call, then keep or discard the saved meeting. */
 export default function CallPrompt(props: CallPromptProps) {
@@ -22,6 +28,7 @@ function StartPrompt({ name: initialName }: { name: string }) {
   const [name, setName] = useState(initialName);
   const [editing, setEditing] = useState(false);
 
+  const start = () => invoke('call_prompt_start', { name: name.trim() });
   const edit = async () => {
     setEditing(true);
     await invoke('call_prompt_begin_edit'); // the only moment the panel takes the keyboard
@@ -32,7 +39,7 @@ function StartPrompt({ name: initialName }: { name: string }) {
       <div className="flex items-center gap-2">
         <span className="text-gray-500">Meeting</span>
         {editing ? (
-          <Input autoFocus value={name} onChange={(e) => setName(e.target.value)} className="h-7" />
+          <Input autoFocus value={name} onChange={(e) => setName(e.target.value)} onKeyDown={onEnter(start)} className="h-7" />
         ) : (
           <>
             <span className="flex-1 truncate font-medium">{name}</span>
@@ -44,7 +51,7 @@ function StartPrompt({ name: initialName }: { name: string }) {
       </div>
       <div className="flex justify-end gap-2">
         <Button variant="outline" size="sm" onClick={() => invoke('call_prompt_cancel')}>Cancel</Button>
-        <Button size="sm" onClick={() => invoke('call_prompt_start', { name: name.trim() })}>Start</Button>
+        <Button size="sm" onClick={start}>Start</Button>
       </div>
     </div>
   );
@@ -107,7 +114,7 @@ function EndPrompt({ meetingId, folderPath, title: savedTitle, error }: Extract<
       </div>
       <div className="flex items-center gap-2">
         <span className="text-gray-500">Meeting</span>
-        <Input value={title} onChange={(e) => setTitle(e.target.value)} className="h-7" />
+        <Input value={title} onChange={(e) => setTitle(e.target.value)} onKeyDown={onEnter(() => !busy && !deleted && save())} className="h-7" />
       </div>
       <div className="flex justify-end gap-2">
         <Button variant="outline" size="sm" onClick={discard} disabled={busy}>Discard</Button>

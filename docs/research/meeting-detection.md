@@ -12,7 +12,7 @@ Detect a call when a known app uses the microphone, ask the user to record it, a
 
 | Question | Decision |
 | --- | --- |
-| Record automatically or ask? | Ask. A small always-on-top window shows "Record" and "Ignore". |
+| Record automatically or ask? | Ask. A small always-on-top start window shows the meeting name (a pencil button edits it), "Cancel" and "Start". |
 | Stop when the call ends? | Yes, for recordings that the detector started. A manual recording is not stopped. |
 | Browser call names (Google Meet, Teams, Zoom web) in the first version? | Yes. |
 | Watched apps in the first version? | Zoom, Teams, Chrome, Safari (tested) and Slack (not tested). No FaceTime or WhatsApp. Decision 2026-12-13. |
@@ -38,7 +38,7 @@ Detect a call when a known app uses the microphone, ask the user to record it, a
    - Slack and browsers must also play audio (`is_running_output`).
    - FaceTime and WhatsApp are not in the first version (decision 2026-12-13). Add them after a probe run.
 2. **Shared start and stop.** Move the logic out of `tray.rs` into functions that the tray and the detector both call. The tray calls `focus_main_window` before a start and a stop; the shared functions must not, so the detector never shows the main window over a call (spike 5 in section 8).
-3. **Prompt window.** Rust creates it with `WebviewWindowBuilder`: `always_on_top`, no decorations, `skip_taskbar`, `focused(false)`, `accept_first_mouse(true)`, about 320×90 px. Tauri flags alone do not show it over a full-screen call: it must be a non-activating `NSPanel` made with the `tauri-nspanel` crate, closed through `to_window()` (see spike 4 in section 8). It loads a new page `frontend/src/app/call-prompt/page.tsx` with "Record" and "Ignore". Add the window label to the capability in `tauri.conf.json`.
+3. **Prompt window.** Rust creates it with `WebviewWindowBuilder`: `always_on_top`, no decorations, `skip_taskbar`, `focused(false)`, `accept_first_mouse(true)`, about 320×90 px. Tauri flags alone do not show it over a full-screen call: it must be a non-activating `NSPanel` made with the `tauri-nspanel` crate, closed through `to_window()` (see spike 4 in section 8). It loads a new page `frontend/src/app/call-prompt/page.tsx` with "Cancel" and "Start". The panels need no capability entry (see the implementation check in section 8).
 4. **Call title.** Pass the detected name (for example "Zoom call", "Google Meet") to the auto-start path instead of `generateMeetingTitle()`.
 5. **Automatic stop** when the call ends, only for a recording that the detector started.
 6. **Browser names.** Run `osascript` to read the tab URLs of Chrome and Safari. Match the host exactly with `url::Url`, never by substring. Add `NSAppleEventsUsageDescription` to `Info.plist` and `com.apple.security.automation.apple-events` to `entitlements.plist` (needed because `hardenedRuntime` is on). If the user refuses Automation, use "Google Chrome call" or "Safari call".
@@ -197,7 +197,7 @@ A fake app bundle with Zoom's id that records the microphone stood in for the ca
 - Call end: "Call ended" 8 s after the fake call stopped; the recording stopped and saved; the end window opened; TextEdit stayed frontmost. A detected meeting has `keep_title = 1`.
 - End window: typing works at once; Save renamed the meeting; Discard deleted the row and the recording folder.
 - A manual recording during a call: no start window, no automatic stop; saved with `keep_title = 0`.
-- "Detect calls" off: no start window (the call start is not even logged).
+- "Detect calls" off: no start window; the log shows only "Meeting detection off: ignored call start in <bundle id>".
 - The panels need no capability entry (Tauri 2.11 checks the ACL only for plugin commands, an app ACL manifest or a remote origin): invoke and the sidecar fetch worked from both panels.
 - Not tested: real Zoom, Teams and Slack calls; browser calls and tab names (Automation prompt); the signed build; a second display.
 

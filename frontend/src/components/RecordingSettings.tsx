@@ -118,7 +118,8 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
   const handleMeetingDetectionToggle = async (enabled: boolean) => {
     await savePreferences(
       { ...preferences, meeting_detection_enabled: enabled },
-      enabled ? 'Call detection turned on' : 'Call detection turned off'
+      enabled ? 'Call detection turned on' : 'Call detection turned off',
+      'Failed to save the call detection setting'
     );
   };
 
@@ -147,7 +148,7 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
     }
   };
 
-  const savePreferences = async (prefs: RecordingPreferences, successMessage?: string) => {
+  const savePreferences = async (prefs: RecordingPreferences, successMessage?: string, errorMessage = 'Failed to save device preferences') => {
     setSaving(true);
     try {
       await invoke('set_recording_preferences', { preferences: prefs });
@@ -169,7 +170,7 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
       });
     } catch (error) {
       console.error('Failed to save recording preferences:', error);
-      toast.error("Failed to save device preferences", {
+      toast.error(errorMessage, {
         description: error instanceof Error ? error.message : String(error)
       });
     } finally {
@@ -270,6 +271,8 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
           </div>
         </div>
         <Switch
+          id="meeting-detection"
+          aria-label="Detect calls"
           checked={preferences.meeting_detection_enabled}
           onCheckedChange={handleMeetingDetectionToggle}
           disabled={saving}

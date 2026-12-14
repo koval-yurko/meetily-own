@@ -4,6 +4,10 @@
 use super::meeting_detection::CallEvent;
 use std::time::{Duration, Instant};
 
+/// A detected start that has not become a recording by then is dropped (the main webview never started it).
+/// Longer than the previous recording's save (up to 60 s transcript wait + save), which the new start waits for.
+pub const PENDING_START_TIMEOUT: Duration = Duration::from_secs(120);
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FlowAction {
     ShowStart { app_bundle: String },
@@ -18,6 +22,8 @@ pub struct DetectionFlow {
     detected_for: Option<String>,
     /// When Start was clicked, until the recording starts: a start that never arrives expires.
     start_clicked_at: Option<Instant>,
+    /// The call ended before the detected start became a recording: stop it as soon as it starts.
+    stop_when_started: bool,
 }
 
 impl DetectionFlow {
@@ -38,6 +44,9 @@ impl DetectionFlow {
                 if self.prompt_for.as_ref() == Some(app_bundle) {
                     self.prompt_for = None;
                     vec![FlowAction::CloseStart]
+                } else if self.detected_for.as_ref() == Some(app_bundle) && self.start_clicked_at.is_some() && !recording_active {
+                    self.stop_when_started = true;
+                    vec![]
                 } else if self.detected_for.as_ref() == Some(app_bundle) {
                     self.detected_for = None;
                     vec![FlowAction::StopDetected]
@@ -64,6 +73,7 @@ impl DetectionFlow {
             Some(at) if now.duration_since(at) >= after => {
                 self.start_clicked_at = None;
                 self.detected_for = None;
+                self.stop_when_started = false;
                 true
             }
             _ => false,
@@ -79,16 +89,21 @@ impl DetectionFlow {
     pub fn on_recording_stopped(&mut self) {
         self.detected_for = None;
         self.start_clicked_at = None;
+        self.stop_when_started = false;
     }
 
-    /// A manual start closes an open prompt.
+    /// A manual start closes an open prompt; a detected start whose call already ended stops.
     pub fn on_recording_started_elsewhere(&mut self) -> Vec<FlowAction> {
         self.start_clicked_at = None; // also called for the detected start itself
+        let mut actions = vec![];
         if self.prompt_for.take().is_some() {
-            vec![FlowAction::CloseStart]
-        } else {
-            vec![]
+            actions.push(FlowAction::CloseStart);
         }
+        if std::mem::take(&mut self.stop_when_started) {
+            self.detected_for = None;
+            actions.push(FlowAction::StopDetected);
+        }
+        actions
     }
 }
 
@@ -188,8 +203,8 @@ mod tests {
         let mut f = DetectionFlow::new();
         f.on_call(&started("zoom"), false);
         f.on_start_clicked(t0);
-        assert!(!f.expire_pending_start(t0 + Duration::from_secs(29), Duration::from_secs(30)));
-        assert!(f.expire_pending_start(t0 + Duration::from_secs(30), Duration::from_secs(30)));
+        assert!(!f.expire_pending_start(t0 + PENDING_START_TIMEOUT - Duration::from_secs(1), PENDING_START_TIMEOUT));
+        assert!(f.expire_pending_start(t0 + PENDING_START_TIMEOUT, PENDING_START_TIMEOUT));
         assert_eq!(f.on_call(&started("teams"), false), vec![show("teams")]);
     }
 
@@ -200,7 +215,7 @@ mod tests {
         f.on_call(&started("zoom"), false);
         f.on_start_clicked(t0);
         f.on_recording_started_elsewhere();
-        assert!(!f.expire_pending_start(t0 + Duration::from_secs(60), Duration::from_secs(30)));
+        assert!(!f.expire_pending_start(t0 + PENDING_START_TIMEOUT * 2, PENDING_START_TIMEOUT));
         assert_eq!(f.on_call(&ended("zoom"), true), vec![FlowAction::StopDetected]);
     }
 
@@ -210,5 +225,32 @@ mod tests {
         f.on_call(&started("zoom"), false);
         f.on_start_clicked(Instant::now());
         assert_eq!(f.on_call(&started("teams"), false), vec![]);
+    }
+
+    #[test]
+    fn pending_start_outlasts_the_longest_save_wait() {
+        // useRecordingStop.ts waits up to 60 s for transcripts, then saves.
+        assert!(PENDING_START_TIMEOUT > Duration::from_secs(65));
+    }
+
+    #[test]
+    fn call_end_while_start_pending_stops_the_recording_once_it_starts() {
+        let mut f = DetectionFlow::new();
+        f.on_call(&started("zoom"), false);
+        f.on_start_clicked(Instant::now());
+        assert_eq!(f.on_call(&ended("zoom"), false), vec![]);
+        assert_eq!(f.on_recording_started_elsewhere(), vec![FlowAction::StopDetected]);
+        assert_eq!(f.on_recording_started_elsewhere(), vec![]); // a later start is not stopped
+    }
+
+    #[test]
+    fn expired_pending_start_forgets_the_stop() {
+        let t0 = Instant::now();
+        let mut f = DetectionFlow::new();
+        f.on_call(&started("zoom"), false);
+        f.on_start_clicked(t0);
+        f.on_call(&ended("zoom"), false);
+        assert!(f.expire_pending_start(t0 + PENDING_START_TIMEOUT, PENDING_START_TIMEOUT));
+        assert_eq!(f.on_recording_started_elsewhere(), vec![]);
     }
 }
