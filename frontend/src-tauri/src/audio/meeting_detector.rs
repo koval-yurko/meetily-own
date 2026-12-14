@@ -80,7 +80,7 @@ fn browser_meeting_name(bundle: &str) -> Option<&'static str> {
 }
 
 /// Core Audio client processes that use input or output, each with the bundle id of its responsible app.
-fn read_samples(own_pid: i32) -> Vec<ProcSample> {
+fn read_samples() -> Vec<ProcSample> {
     let Ok(procs) = ca::System::processes() else { return Vec::new() };
     let rows: Vec<_> = procs
         .iter()
@@ -113,7 +113,7 @@ pub fn spawn_meeting_detector<R: Runtime>(
         let mut warned = false;
         loop {
             std::thread::sleep(Duration::from_secs(1));
-            let events = detector.tick(Instant::now(), &read_samples(own_pid));
+            let events = detector.tick(Instant::now(), &read_samples());
             if events.is_empty() {
                 continue;
             }
