@@ -99,6 +99,8 @@ fn resume_recording_handler<R: Runtime>(app: &AppHandle<R>) {
 }
 
 fn stop_recording_handler<R: Runtime>(app: &AppHandle<R>) {
+    // Flip the tray icon immediately
+    set_tray_state(app, RecordingState::Stopping);
     focus_main_window(app);
     let app_clone = app.clone();
     tauri::async_runtime::spawn(async move {

@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { AUTO_START_KEYS, DETECTED_RECORDING_KEY, takeAutoStartRequest } from '@/lib/auto-start';
+import { AUTO_START_KEYS, markDetectedRecording, takeAutoStartRequest } from '@/lib/auto-start';
 import { useTranscripts } from '@/contexts/TranscriptContext';
 import { useSidebar } from '@/components/Sidebar/SidebarProvider';
 import { useConfig } from '@/contexts/ConfigContext';
@@ -66,6 +66,7 @@ export function useRecordingStart(
       return;
     }
     isStartingRef.current = true;
+    markDetectedRecording(sessionStorage, false); // a manual start clears any old detected mark
     try {
       console.log('handleRecordingStart called');
 
@@ -136,7 +137,7 @@ export function useRecordingStart(
           const request = takeAutoStartRequest(sessionStorage)!; // reads and clears the keys
           console.log('Auto-starting recording from navigation...');
           setIsAutoStarting(true);
-          if (request.detected) sessionStorage.setItem(DETECTED_RECORDING_KEY, 'true');
+          markDetectedRecording(sessionStorage, request.detected);
 
           // Start the actual backend recording
           try {

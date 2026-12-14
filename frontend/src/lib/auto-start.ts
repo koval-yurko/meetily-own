@@ -8,3 +8,14 @@ export function takeAutoStartRequest(storage: Storage): { title: string | null; 
   Object.values(AUTO_START_KEYS).forEach(key => storage.removeItem(key));
   return requested ? { title, detected } : null;
 }
+
+export function markDetectedRecording(storage: Storage, detected: boolean): void {
+  if (detected) storage.setItem(DETECTED_RECORDING_KEY, 'true');
+  else storage.removeItem(DETECTED_RECORDING_KEY);
+}
+
+export function takeDetectedRecording(storage: Storage): boolean {
+  const detected = storage.getItem(DETECTED_RECORDING_KEY) === 'true';
+  storage.removeItem(DETECTED_RECORDING_KEY);
+  return detected;
+}

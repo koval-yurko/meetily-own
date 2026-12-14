@@ -22,7 +22,7 @@ pub fn start_recording_in_main_window<R: Runtime>(app: &AppHandle<R>, title: Opt
     // Immediately show starting state
     set_tray_state(app, RecordingState::Starting);
 
-    log::info!("Emitting start recording event from tray");
+    log::info!("Starting recording in the main window (detected: {})", detected);
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.eval(auto_start_script(title, detected));
     }

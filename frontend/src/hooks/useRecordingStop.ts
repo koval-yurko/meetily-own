@@ -3,7 +3,7 @@ import { useRouter } from 'next/navigation';
 import { TRANSCRIPTION_UNAVAILABLE_KEY } from '@/hooks/useModalState';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { DETECTED_RECORDING_KEY } from '@/lib/auto-start';
+import { takeDetectedRecording } from '@/lib/auto-start';
 import { toast } from 'sonner';
 import { useTranscripts } from '@/contexts/TranscriptContext';
 import { useSidebar } from '@/components/Sidebar/SidebarProvider';
@@ -132,6 +132,19 @@ export function useRecordingStop(
     }
     stopInProgressRef.current = true;
 
+    // The detected mark lives for one recording only: read it once here.
+    const detected = takeDetectedRecording(sessionStorage);
+    let detectedReported = false;
+    const reportDetectedSave = async (payload: { meetingId: string | null; error?: string }, folderPath: string | null, title: string) => {
+      if (!detected || detectedReported) return;
+      detectedReported = true;
+      try {
+        await invoke('detected_meeting_saved', { ...payload, folderPath, title });
+      } catch (e) {
+        console.warn('detected_meeting_saved failed:', e);
+      }
+    };
+
     // Set status to STOPPING immediately
     setStatus(RecordingStatus.STOPPING);
     setIsRecording(false);
@@ -255,17 +268,7 @@ export function useRecordingStop(
           last_transcript: freshTranscripts.length > 0 ? freshTranscripts[freshTranscripts.length - 1].text.substring(0, 30) + '...' : 'none',
         });
 
-        const detected = sessionStorage.getItem(DETECTED_RECORDING_KEY) === 'true';
         const savedTitle = savedMeetingName || meetingTitle || 'New Meeting';  // PREFER savedMeetingName (backend source)
-        const reportDetectedSave = async (payload: { meetingId: string | null; error?: string }) => {
-          if (!detected) return;
-          sessionStorage.removeItem(DETECTED_RECORDING_KEY);
-          try {
-            await invoke('detected_meeting_saved', { ...payload, folderPath, title: savedTitle });
-          } catch (e) {
-            console.warn('detected_meeting_saved failed:', e);
-          }
-        };
 
         try {
           const responseData = await storageService.saveMeeting(savedTitle, freshTranscripts, folderPath, detected);
@@ -300,7 +303,7 @@ export function useRecordingStop(
             }
           }
 
-          await reportDetectedSave({ meetingId });
+          await reportDetectedSave({ meetingId }, folderPath, savedTitle);
           console.log('✅ Successfully saved COMPLETE meeting with ID:', meetingId);
           console.log('   Transcripts:', freshTranscripts.length);
           console.log('   folder_path:', folderPath);
@@ -416,7 +419,7 @@ export function useRecordingStop(
 
         } catch (saveError) {
           console.error('Failed to save meeting to database:', saveError);
-          await reportDetectedSave({ meetingId: null, error: saveError instanceof Error ? saveError.message : 'Unknown error' });
+          await reportDetectedSave({ meetingId: null, error: saveError instanceof Error ? saveError.message : 'Unknown error' }, folderPath, savedTitle);
           setStatus(RecordingStatus.ERROR, saveError instanceof Error ? saveError.message : 'Unknown error');
           toast.error('Failed to save meeting', {
             description: saveError instanceof Error ? saveError.message : 'Unknown error'
@@ -439,6 +442,12 @@ export function useRecordingStop(
     } finally {
       // Always reset the guard flag when done
       stopInProgressRef.current = false;
+      // Detected recording that ended without a saved meeting: tell native so it can keep the audio.
+      await reportDetectedSave(
+        { meetingId: null, error: 'The recording was not saved.' },
+        sessionStorage.getItem('last_recording_folder_path'),
+        sessionStorage.getItem('last_recording_meeting_name') || meetingTitle || 'New Meeting',
+      );
     }
   }, [
     setIsRecording,

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { takeAutoStartRequest } from '../../src/lib/auto-start';
+import { markDetectedRecording, takeAutoStartRequest, takeDetectedRecording } from '../../src/lib/auto-start';
 
 function memoryStorage(): Storage {
   const data = new Map<string, string>();
@@ -25,4 +25,18 @@ test('a tray start has no title and is not detected', () => {
   const s = memoryStorage();
   s.setItem('autoStartRecording', 'true');
   expect(takeAutoStartRequest(s)).toEqual({ title: null, detected: false });
+});
+
+test('detected mark is read once', () => {
+  const s = memoryStorage();
+  markDetectedRecording(s, true);
+  expect(takeDetectedRecording(s)).toBe(true);
+  expect(takeDetectedRecording(s)).toBe(false);
+});
+
+test('a non-detected start clears an old mark', () => {
+  const s = memoryStorage();
+  markDetectedRecording(s, true);
+  markDetectedRecording(s, false);
+  expect(takeDetectedRecording(s)).toBe(false);
 });
