@@ -10,6 +10,7 @@ use super::devices::AudioDevice;
 use super::recording_state::{AudioChunk, AudioError, RecordingState, DeviceType};
 use super::audio_processing::{audio_to_mono, LoudnessNormalizer, NoiseSuppressionProcessor, HighPassFilter};
 use super::vad::{ContinuousVadProcessor};
+use super::mic_activity::MicActivity;
 
 /// How long a silence must last before the VAD closes a speech segment, and
 /// therefore how long the audio clips handed to the ASR engine are.
@@ -748,6 +749,8 @@ pub struct AudioPipeline {
     mixer: ProfessionalAudioMixer,
     // Recording sender for pre-mixed audio
     recording_sender_for_mixed: Option<mpsc::UnboundedSender<AudioChunk>>,
+    // Per-track loudness before the mix, for own-voice labels
+    mic_activity: Option<Arc<std::sync::Mutex<MicActivity>>>,
 }
 
 impl AudioPipeline {
@@ -821,6 +824,7 @@ impl AudioPipeline {
             ring_buffer,
             mixer,
             recording_sender_for_mixed: None,  // Will be set by manager
+            mic_activity: None,  // Will be set by manager
         })
     }
 
@@ -875,6 +879,12 @@ impl AudioPipeline {
     }
 
     fn emit_mixed_window(&mut self, mic_window: &[f32], sys_window: &[f32], timestamp: f64) {
+        if let Some(activity) = &self.mic_activity {
+            if let Ok(mut activity) = activity.lock() {
+                activity.push_window(mic_window, sys_window);
+            }
+        }
+
         // Simple mixing without aggressive ducking
         let mixed_clean = self.mixer.mix_window(&mic_window, &sys_window);
 
@@ -999,6 +1009,7 @@ impl AudioPipelineManager {
         mic_device_kind: super::device_detection::InputDeviceKind,
         system_device_name: String,
         system_device_kind: super::device_detection::InputDeviceKind,
+        mic_activity: Option<Arc<std::sync::Mutex<MicActivity>>>,
     ) -> Result<()> {
         // Log device information for adaptive buffering
         info!("🎙️ Starting pipeline with device info:");
@@ -1024,6 +1035,7 @@ impl AudioPipelineManager {
         // CRITICAL FIX: Connect recording sender to receive pre-mixed audio
         // This ensures both mic AND system audio are captured in recordings
         pipeline.recording_sender_for_mixed = recording_sender;
+        pipeline.mic_activity = mic_activity;
 
         let handle = tokio::spawn(async move {
             pipeline.run().await

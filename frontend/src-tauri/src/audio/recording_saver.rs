@@ -53,6 +53,7 @@ pub struct RecordingSaver {
     metadata: Option<MeetingMetadata>,
     transcript_segments: Arc<Mutex<Vec<TranscriptSegment>>>,
     is_saving: Arc<Mutex<bool>>,
+    mic_activity: Option<Arc<Mutex<super::mic_activity::MicActivity>>>,
 }
 
 impl RecordingSaver {
@@ -64,7 +65,13 @@ impl RecordingSaver {
             metadata: None,
             transcript_segments: Arc::new(Mutex::new(Vec::new())),
             is_saving: Arc::new(Mutex::new(false)),
+            mic_activity: None,
         }
+    }
+
+    /// The microphone-activity frames that the pipeline fills; written at stop.
+    pub fn set_mic_activity(&mut self, activity: Arc<Mutex<super::mic_activity::MicActivity>>) {
+        self.mic_activity = Some(activity);
     }
 
     /// Set the meeting name for this recording session
@@ -346,6 +353,16 @@ impl RecordingSaver {
 
         // Give time for final chunks
         tokio::time::sleep(tokio::time::Duration::from_millis(200)).await;
+
+        // Before the "recording-stopped" event: the frontend then saves the meeting, and the sidecar
+        // reads this file to label the segments. Labels are optional, so a failure only logs.
+        if let (Some(folder), Some(activity)) = (&self.meeting_folder, &self.mic_activity) {
+            if let Ok(activity) = activity.lock() {
+                if let Err(e) = activity.write(folder) {
+                    warn!("Failed to write microphone activity: {}", e);
+                }
+            }
+        }
 
         // Check if incremental saver exists (indicates auto_save was enabled)
         let should_save_audio = self.incremental_saver.is_some();

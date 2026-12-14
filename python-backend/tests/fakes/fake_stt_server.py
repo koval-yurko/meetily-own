@@ -69,6 +69,8 @@ def make_app() -> FastAPI:
             end = min(start + 10.0, seconds)
             if seconds >= 1.5:  # 1 s of silence (the connection test) gives no text
                 segments.append({"id": i, "start": start, "end": end, "text": f" batch {i}"})
+                if form.get("diarize") == "true":  # 2 voices that take turns
+                    segments[-1]["speaker"] = f"SPEAKER_{i % 2:02d}"
             start, i = end, i + 1
         return {"task": "transcribe", "language": form.get("language") or "en", "duration": seconds,
                 "text": "".join(x["text"] for x in segments), "segments": segments}

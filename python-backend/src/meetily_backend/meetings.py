@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
 
+from . import speakers
 from .db import now, to_rfc3339, transaction
 from .deps import get_db
 
@@ -33,11 +34,13 @@ class Rename(BaseModel):
     title: str
 
 
-def _transcript(row: sqlite3.Row) -> dict:
+def _transcript(row: sqlite3.Row, names: dict[str, str]) -> dict:
     t = {"id": row["id"], "text": row["transcript"], "timestamp": row["timestamp"]}
-    for key in ("audio_start_time", "audio_end_time", "duration"):
+    for key in ("audio_start_time", "audio_end_time", "duration", "speaker"):
         if row[key] is not None:
             t[key] = row[key]
+    if row["speaker"]:
+        t["speaker_name"] = speakers.display(row["speaker"], names)
     return t
 
 
@@ -67,16 +70,18 @@ def list_meetings(db=Depends(get_db)):
 def create_meeting(body: NewMeeting, db=Depends(get_db)):
     meeting_id = f"meeting-{uuid.uuid4()}"
     created = now()
+    mic = speakers.load_mic_intervals(body.folder_path)  # live STT has no diarization: "Me" or "Others"
     with transaction(db):  # the meeting and all its segments, or nothing
         db.execute(
             "INSERT INTO meetings (id, title, created_at, updated_at, folder_path, keep_title) VALUES (?, ?, ?, ?, ?, ?)",
             (meeting_id, body.meeting_title, created, created, body.folder_path, body.keep_title),
         )
         db.executemany(
-            "INSERT INTO transcripts (id, meeting_id, transcript, timestamp, audio_start_time, audio_end_time, duration)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO transcripts (id, meeting_id, transcript, timestamp, audio_start_time, audio_end_time, duration, speaker)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             [
-                (f"transcript-{uuid.uuid4()}", meeting_id, s.text, s.timestamp, s.audio_start_time, s.audio_end_time, s.duration)
+                (f"transcript-{uuid.uuid4()}", meeting_id, s.text, s.timestamp, s.audio_start_time, s.audio_end_time, s.duration,
+                 speakers.label(s.audio_start_time, s.audio_end_time, None, mic))
                 for s in body.transcripts
             ],
         )
@@ -87,12 +92,13 @@ def create_meeting(body: NewMeeting, db=Depends(get_db)):
 def get_meeting(meeting_id: str, db=Depends(get_db)):
     m = _meeting_row(db, meeting_id)
     rows = db.execute("SELECT * FROM transcripts WHERE meeting_id = ?", (meeting_id,)).fetchall()
+    names = speakers.load_names(db, meeting_id)
     return {
         "id": m["id"],
         "title": m["title"],
         "created_at": to_rfc3339(m["created_at"]),
         "updated_at": to_rfc3339(m["updated_at"]),
-        "transcripts": [_transcript(r) for r in rows],
+        "transcripts": [_transcript(r, names) for r in rows],
     }
 
 
@@ -109,7 +115,8 @@ def get_metadata(meeting_id: str, db=Depends(get_db)):
 def get_transcripts(meeting_id: str, limit: int, offset: int = 0, db=Depends(get_db)):
     total = db.execute("SELECT COUNT(*) FROM transcripts WHERE meeting_id = ?", (meeting_id,)).fetchone()[0]
     rows = _ordered_transcripts(db, meeting_id, limit, offset)
-    return {"transcripts": [_transcript(r) for r in rows], "total_count": total, "has_more": offset + len(rows) < total}
+    names = speakers.load_names(db, meeting_id)
+    return {"transcripts": [_transcript(r, names) for r in rows], "total_count": total, "has_more": offset + len(rows) < total}
 
 
 @router.patch("/meetings/{meeting_id}")
@@ -136,12 +143,18 @@ def _clock(seconds: float | None, fallback: str) -> str:
     return f"[{mins:02d}:{secs:02d}]"
 
 
+def _who(speaker: str | None, names: dict[str, str]) -> str:
+    return f"{speakers.display(speaker, names)}: " if speaker else ""
+
+
 @router.get("/meetings/{meeting_id}/export", response_class=PlainTextResponse)
 def export_meeting(meeting_id: str, db=Depends(get_db)):
     """The transcript as Markdown, ordered by recording time."""
     m = _meeting_row(db, meeting_id)
     date = datetime.fromisoformat(to_rfc3339(m["created_at"])).date().isoformat()
-    lines = [f"{_clock(r['audio_start_time'], r['timestamp'])} {r['transcript']}  " for r in _ordered_transcripts(db, meeting_id)]
+    names = speakers.load_names(db, meeting_id)
+    lines = [f"{_clock(r['audio_start_time'], r['timestamp'])} {_who(r['speaker'], names)}{r['transcript']}  "
+             for r in _ordered_transcripts(db, meeting_id)]
     body = f"# Transcript of the Meeting: {m['id']} - {m['title']}\n\n## Date: {date}\n\n" + "\n".join(lines)
     return PlainTextResponse(body, media_type="text/markdown; charset=utf-8")
 

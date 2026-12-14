@@ -1,0 +1,158 @@
+"""Speaker labels and names (docs/research/meeting-detection.md section 5).
+
+Labels per transcript segment: "Me" when the microphone was active for at least half of the segment
+(intervals that Rust writes to mic_activity.json in the recording folder), else the diarization label
+("Speaker N", batch STT with diarize on), else "Others" when the recording has microphone activity
+data, else no label. The user gives names to labels per meeting (meetings.speaker_names, JSON).
+
+Routes: GET/PUT /meetings/{id}/speakers, GET /meetings/{id}/speakers/clip.
+"""
+
+import asyncio
+import json
+import logging
+import sqlite3
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel
+
+from . import (
+    transcription_jobs as jobs,  # module import: transcription_jobs imports this module too
+)
+from .db import transaction
+from .deps import get_db
+
+log = logging.getLogger(__name__)
+router = APIRouter()
+
+ME = "Me"
+OTHERS = "Others"
+MIC_ACTIVITY_FILE = "mic_activity.json"
+SAMPLE_MIN_S, SAMPLE_MAX_S = 4.0, 8.0
+
+
+def load_mic_intervals(folder: str | Path | None) -> list[tuple[float, float]] | None:
+    """The microphone-activity intervals (s) of a recording; None when the folder has no valid file."""
+    if not folder:
+        return None
+    try:
+        data = json.loads((Path(folder) / MIC_ACTIVITY_FILE).read_text())
+        return [(float(a), float(b)) for a, b in data["intervals"]]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def label(start: float | None, end: float | None, diarized: str | None,
+          intervals: list[tuple[float, float]] | None) -> str | None:
+    if intervals is not None and start is not None and end is not None:
+        if end <= start:
+            if any(a <= start <= b for a, b in intervals):
+                return ME
+        elif sum(max(0.0, min(end, b) - max(start, a)) for a, b in intervals) * 2 >= end - start:
+            return ME
+    if diarized:
+        return diarized
+    return OTHERS if intervals is not None else None
+
+
+def load_names(db: sqlite3.Connection, meeting_id: str) -> dict[str, str]:
+    row = db.execute("SELECT speaker_names FROM meetings WHERE id = ?", (meeting_id,)).fetchone()
+    try:
+        names = json.loads(row["speaker_names"]) if row and row["speaker_names"] else {}
+    except ValueError:
+        return {}
+    return names if isinstance(names, dict) else {}
+
+
+def display(speaker: str | None, names: dict[str, str]) -> str | None:
+    return names.get(speaker, speaker) if speaker else None
+
+
+def _sample(segments: list[sqlite3.Row]) -> dict | None:
+    """A 4-8 s part of the speaker's audio: the first segment of 4 s or more, else the longest one."""
+    timed = [(r["audio_start_time"], r["audio_end_time"]) for r in segments
+             if r["audio_start_time"] is not None and r["audio_end_time"] is not None
+             and r["audio_end_time"] > r["audio_start_time"]]
+    if not timed:
+        return None
+    start, end = next(((a, b) for a, b in timed if b - a >= SAMPLE_MIN_S), max(timed, key=lambda t: t[1] - t[0]))
+    return {"start": start, "end": min(end, start + SAMPLE_MAX_S)}
+
+
+def _meeting(db: sqlite3.Connection, meeting_id: str) -> sqlite3.Row:
+    row = db.execute("SELECT id, folder_path FROM meetings WHERE id = ?", (meeting_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, f"Meeting not found: {meeting_id}")
+    return row
+
+
+def _audio(folder: str | None) -> Path | None:
+    try:
+        return jobs.find_audio_file(Path(folder)) if folder else None
+    except jobs.JobError:
+        return None
+
+
+def speakers_of(db: sqlite3.Connection, meeting_id: str) -> dict:
+    m = _meeting(db, meeting_id)
+    rows = db.execute(
+        "SELECT speaker, audio_start_time, audio_end_time FROM transcripts WHERE meeting_id = ? AND speaker IS NOT NULL"
+        " ORDER BY audio_start_time ASC", (meeting_id,)).fetchall()
+    by_label: dict[str, list[sqlite3.Row]] = {}
+    for r in rows:
+        by_label.setdefault(r["speaker"], []).append(r)
+    names = load_names(db, meeting_id)
+    return {
+        "has_audio": _audio(m["folder_path"]) is not None,
+        "speakers": [{"label": k, "name": names.get(k, k), "segments": len(v), "sample": _sample(v)}
+                     for k, v in by_label.items()],
+    }
+
+
+@router.get("/meetings/{meeting_id}/speakers")
+def get_speakers(meeting_id: str, db=Depends(get_db)):
+    return speakers_of(db, meeting_id)
+
+
+class SpeakerNames(BaseModel):
+    names: dict[str, str]
+
+
+@router.put("/meetings/{meeting_id}/speakers")
+def set_speakers(meeting_id: str, body: SpeakerNames, db=Depends(get_db)):
+    """Replaces the names. An empty name or the label itself removes the name; several labels may share one."""
+    _meeting(db, meeting_id)
+    labels = {r[0] for r in db.execute(
+        "SELECT DISTINCT speaker FROM transcripts WHERE meeting_id = ? AND speaker IS NOT NULL", (meeting_id,))}
+    unknown = set(body.names) - labels
+    if unknown:
+        raise HTTPException(400, f"Unknown speaker: {min(unknown)}")
+    names = {k: v.strip()[:100] for k, v in body.names.items() if v.strip() and v.strip() != k}
+    with transaction(db):
+        db.execute("UPDATE meetings SET speaker_names = ? WHERE id = ?", (json.dumps(names) if names else None, meeting_id))
+    return speakers_of(db, meeting_id)
+
+
+@router.get("/meetings/{meeting_id}/speakers/clip")
+async def speaker_clip(meeting_id: str, start: float, end: float, request: Request, db=Depends(get_db)):
+    """A WAV part of the meeting audio (at most 8 s) to play in the Name Speakers dialog."""
+    audio = _audio(_meeting(db, meeting_id)["folder_path"])
+    if audio is None:
+        raise HTTPException(404, "This meeting has no audio file")
+    if start < 0 or end <= start:
+        raise HTTPException(400, "The clip needs 0 <= start < end")
+    try:
+        ffmpeg = jobs.ffmpeg_binary(request.app)
+    except jobs.JobError as e:
+        raise HTTPException(500, str(e)) from None
+    proc = await asyncio.create_subprocess_exec(
+        ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", f"{start:.3f}", "-t",
+        f"{min(end - start, SAMPLE_MAX_S):.3f}", "-i", str(audio), "-vn", "-ac", "1", "-ar", "16000", "-f", "wav", "pipe:1",
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+    )
+    data, _ = await proc.communicate()
+    if proc.returncode != 0 or not data:
+        log.warning("ffmpeg clip failed with code %s", proc.returncode)
+        raise HTTPException(500, "The audio sample could not be cut.")
+    return Response(data, media_type="audio/wav")

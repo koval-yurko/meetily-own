@@ -3,9 +3,10 @@
 import { useState, useCallback, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { ButtonGroup } from '@/components/ui/button-group';
-import { Copy, FolderOpen, RefreshCw } from 'lucide-react';
+import { Copy, FolderOpen, RefreshCw, Users } from 'lucide-react';
 import Analytics from '@/lib/analytics';
 import { RetranscribeDialog } from './RetranscribeDialog';
+import { NameSpeakersDialog } from './NameSpeakersDialog';
 import { useRouter, useSearchParams } from 'next/navigation';
 
 
@@ -32,6 +33,7 @@ export function TranscriptButtonGroup({
   const offeredInUrl = searchParams?.get('retranscribe') === '1';
   const [showRetranscribeDialog, setShowRetranscribeDialog] = useState(offeredInUrl); // stays open after the parameter is removed below
   const canRetranscribe = meetingId && meetingFolderPath;
+  const [showSpeakersDialog, setShowSpeakersDialog] = useState(false);
   const router = useRouter();
   // Offer once: drop the parameter, so a reload or a later visit does not open the dialog again.
   useEffect(() => {
@@ -80,6 +82,23 @@ export function TranscriptButtonGroup({
           <span className="hidden @[22rem]:inline">Recording</span>
         </Button>
 
+        {meetingId && (
+          <Button
+            size="sm"
+            variant="outline"
+            className="px-2 @[22rem]:px-4"
+            onClick={() => {
+              Analytics.trackButtonClick('name_speakers', 'meeting_details');
+              setShowSpeakersDialog(true);
+            }}
+            disabled={transcriptCount === 0}
+            title="Name Speakers"
+          >
+            <Users className="@[22rem]:mr-2" size={18} />
+            <span className="hidden @[22rem]:inline">Speakers</span>
+          </Button>
+        )}
+
         {canRetranscribe && (
           <Button
             size="sm"
@@ -96,6 +115,15 @@ export function TranscriptButtonGroup({
           </Button>
         )}
       </ButtonGroup>
+
+      {meetingId && (
+        <NameSpeakersDialog
+          open={showSpeakersDialog}
+          onOpenChange={setShowSpeakersDialog}
+          meetingId={meetingId}
+          onChanged={handleRetranscribeComplete}
+        />
+      )}
 
       {canRetranscribe && (
         <RetranscribeDialog
