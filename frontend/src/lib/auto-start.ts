@@ -24,6 +24,11 @@ export function takeDetectedRecording(storage: Storage): boolean {
   return detected;
 }
 
+/** What a detected recording's end window gets: once a meeting was saved, a later failure never says it was not. */
+export function detectedSaveReport(savedMeetingId: string | null, error: string | null): { meetingId: string | null; error?: string } {
+  return savedMeetingId ? { meetingId: savedMeetingId } : { meetingId: null, error: error ?? 'The recording was not saved.' };
+}
+
 // The previous recording's stop and save still run: a new start now would clear its transcript.
 const SAVE_IN_PROGRESS: RecordingStatus[] = [
   RecordingStatus.STOPPING, RecordingStatus.PROCESSING_TRANSCRIPTS, RecordingStatus.SAVING, RecordingStatus.COMPLETED,

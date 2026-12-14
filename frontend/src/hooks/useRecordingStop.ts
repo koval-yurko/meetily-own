@@ -3,7 +3,7 @@ import { useRouter } from 'next/navigation';
 import { TRANSCRIPTION_UNAVAILABLE_KEY } from '@/hooks/useModalState';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { afterRecordingSaved, takeDetectedRecording } from '@/lib/auto-start';
+import { afterRecordingSaved, detectedSaveReport, takeDetectedRecording } from '@/lib/auto-start';
 import { requestAutoSummary } from '@/hooks/meeting-details/useSummaryGeneration';
 import { useConfig } from '@/contexts/ConfigContext';
 import { toast } from 'sonner';
@@ -138,6 +138,7 @@ export function useRecordingStop(
     // The detected mark lives for one recording only: read it once here.
     const detected = takeDetectedRecording(sessionStorage);
     let detectedReported = false;
+    let savedMeetingId: string | null = null;
     const reportDetectedSave = async (payload: { meetingId: string | null; error?: string }, folderPath: string | null, title: string) => {
       if (!detected || detectedReported) return;
       detectedReported = true;
@@ -271,6 +272,7 @@ export function useRecordingStop(
             console.error('No meeting_id in response:', responseData);
             throw new Error('No meeting ID received from save operation');
           }
+          savedMeetingId = meetingId;
 
           let shouldDetectSummaryLanguage = false;
           try {
@@ -417,7 +419,7 @@ export function useRecordingStop(
 
         } catch (saveError) {
           console.error('Failed to save meeting to database:', saveError);
-          await reportDetectedSave({ meetingId: null, error: saveError instanceof Error ? saveError.message : 'Unknown error' }, folderPath, savedTitle);
+          await reportDetectedSave(detectedSaveReport(savedMeetingId, saveError instanceof Error ? saveError.message : 'Unknown error'), folderPath, savedTitle);
           setStatus(RecordingStatus.ERROR, saveError instanceof Error ? saveError.message : 'Unknown error');
           toast.error('Failed to save meeting', {
             description: saveError instanceof Error ? saveError.message : 'Unknown error'
@@ -440,9 +442,9 @@ export function useRecordingStop(
     } finally {
       // Always reset the guard flag when done
       stopInProgressRef.current = false;
-      // Detected recording that ended without a saved meeting: tell native so it can keep the audio.
+      // Detected recording not reported yet: tell native the saved meeting, or that none was saved so it can keep the audio.
       await reportDetectedSave(
-        { meetingId: null, error: 'The recording was not saved.' },
+        detectedSaveReport(savedMeetingId, null),
         sessionStorage.getItem('last_recording_folder_path'),
         sessionStorage.getItem('last_recording_meeting_name') || meetingTitle || 'New Meeting',
       );

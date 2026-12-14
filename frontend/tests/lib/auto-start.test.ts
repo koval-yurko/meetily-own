@@ -4,7 +4,7 @@ const originals = await Promise.all(['@tauri-apps/api/core'].map(async path =>
 afterAll(() => { for (const [path, exports] of originals) mock.module(path, () => exports); });
 const invoke = mock(async (_cmd: string) => {});
 mock.module('@tauri-apps/api/core', () => ({ invoke }));
-const { afterRecordingSaved, canAutoStart, markDetectedRecording, reportAutoStartFailure, takeAutoStartRequest, takeDetectedRecording } =
+const { afterRecordingSaved, canAutoStart, detectedSaveReport, markDetectedRecording, reportAutoStartFailure, takeAutoStartRequest, takeDetectedRecording } =
   await import('../../src/lib/auto-start');
 const { RecordingStatus } = await import('../../src/contexts/RecordingStateContext');
 
@@ -88,4 +88,11 @@ test('after a save the meeting opens, or with a start pending the auto-summary i
     afterRecordingSaved(s, autoSummary, () => done.push('open'), () => done.push('summary'));
     expect(done).toEqual([...expected]);
   }
+});
+
+test('a detected save reports the saved meeting even when a later step failed', () => {
+  expect(detectedSaveReport('m1', 'toast failed')).toEqual({ meetingId: 'm1' });
+  expect(detectedSaveReport('m1', null)).toEqual({ meetingId: 'm1' });
+  expect(detectedSaveReport(null, 'db down')).toEqual({ meetingId: null, error: 'db down' });
+  expect(detectedSaveReport(null, null)).toEqual({ meetingId: null, error: 'The recording was not saved.' });
 });
