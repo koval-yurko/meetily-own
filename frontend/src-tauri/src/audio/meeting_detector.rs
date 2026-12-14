@@ -50,33 +50,43 @@ return "NOT_RUNNING""#
     )
 }
 
-/// Meeting name of an open tab in the browser, or None on any error (also a timeout or a refused Automation permission).
-fn browser_meeting_name(bundle: &str) -> Option<&'static str> {
-    let mut child = Command::new("/usr/bin/osascript")
-        .args(["-e", &script(bundle)])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
+/// Stdout of the command when it exits with success; None on a spawn error, a failure or the timeout.
+/// The child stays on this thread, so a kill never hits a reaped child whose pid was reused.
+fn run_with_timeout(cmd: &mut Command, timeout: Duration) -> Option<String> {
+    let mut child = cmd.stdout(Stdio::piped()).spawn().ok()?;
     let mut stdout = child.stdout.take()?;
-    let pid = child.id();
-    // Read on a helper thread so a full pipe cannot stall the child; kill the child at the deadline.
+    // Read on a helper thread so a full pipe cannot stall the child.
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let mut out = String::new();
         let _ = stdout.read_to_string(&mut out);
-        let ok = child.wait().map(|s| s.success()).unwrap_or(false);
-        let _ = tx.send(ok.then_some(out));
+        let _ = tx.send(out);
     });
-    match rx.recv_timeout(OSASCRIPT_TIMEOUT) {
-        Ok(Some(out)) => first_meeting_name(&out),
-        Ok(None) => None,
-        Err(_) => {
-            unsafe { libc::kill(pid as i32, libc::SIGKILL) };
-            warn!("Meeting detection: browser tab lookup for {bundle} timed out");
-            None
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                return status.success().then(|| rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok()).flatten();
+            }
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
         }
     }
+}
+
+/// Meeting name of an open tab in the browser, or None on any error (also a timeout or a refused Automation permission).
+fn browser_meeting_name(bundle: &str) -> Option<&'static str> {
+    let mut cmd = Command::new("/usr/bin/osascript");
+    cmd.args(["-e", &script(bundle)]).stderr(Stdio::null());
+    let out = run_with_timeout(&mut cmd, OSASCRIPT_TIMEOUT);
+    if out.is_none() {
+        warn!("Meeting detection: browser tab lookup for {bundle} failed or timed out");
+    }
+    first_meeting_name(&out?)
 }
 
 /// Core Audio client processes that use input or output, each with the bundle id of its responsible app.
@@ -187,5 +197,25 @@ mod tests {
     fn browser_name_falls_back_on_error() {
         assert_eq!(first_meeting_name("NOT_RUNNING"), None);
         assert_eq!(first_meeting_name(""), None);
+    }
+
+    #[test]
+    fn run_with_timeout_returns_stdout_of_a_successful_command() {
+        assert_eq!(run_with_timeout(Command::new("/bin/echo").arg("hi"), Duration::from_secs(3)).as_deref(), Some("hi\n"));
+    }
+
+    #[test]
+    fn run_with_timeout_kills_a_slow_command() {
+        for _ in 0..2 {
+            let started = Instant::now();
+            assert_eq!(run_with_timeout(Command::new("/bin/sleep").arg("5"), Duration::from_millis(200)), None);
+            assert!(started.elapsed() < Duration::from_millis(900), "took {:?}", started.elapsed());
+        }
+    }
+
+    #[test]
+    fn run_with_timeout_gives_none_on_failure() {
+        assert_eq!(run_with_timeout(&mut Command::new("/usr/bin/false"), Duration::from_secs(3)), None);
+        assert_eq!(run_with_timeout(&mut Command::new("/nonexistent/binary"), Duration::from_secs(3)), None);
     }
 }
