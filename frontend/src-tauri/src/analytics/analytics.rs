@@ -27,6 +27,10 @@ fn sanitize_analytics_properties(mut properties: HashMap<String, String>) -> Has
     properties
 }
 
+fn capture_endpoint(host: Option<&str>) -> String {
+    format!("{}/i/v0/e/", host.unwrap_or("https://us.i.posthog.com").trim_end_matches('/'))
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AnalyticsConfig {
     pub api_key: String,
@@ -78,7 +82,13 @@ pub struct AnalyticsClient {
 impl AnalyticsClient {
     pub async fn new(config: AnalyticsConfig) -> Self {
         let client = if config.enabled && !config.api_key.is_empty() {
-            Some(Arc::new(posthog_rs::client(config.api_key.as_str()).await))
+            // posthog_rs::client(api_key) alone always posts to the US host, which drops EU project keys.
+            let options = posthog_rs::ClientOptionsBuilder::default()
+                .api_key(config.api_key.clone())
+                .api_endpoint(capture_endpoint(config.host.as_deref()))
+                .build()
+                .expect("the API key is set");
+            Some(Arc::new(posthog_rs::client(options).await))
         } else {
             None
         };
@@ -404,6 +414,12 @@ mod tests {
         time::{timeout, Duration},
     };
 
+    #[test]
+    fn capture_endpoint_uses_the_configured_host() {
+        assert_eq!(capture_endpoint(Some("https://eu.i.posthog.com")), "https://eu.i.posthog.com/i/v0/e/");
+        assert_eq!(capture_endpoint(Some("https://eu.i.posthog.com/")), "https://eu.i.posthog.com/i/v0/e/");
+        assert_eq!(capture_endpoint(None), "https://us.i.posthog.com/i/v0/e/");
+    }
 
     #[test]
     fn analytics_properties_drop_sensitive_meeting_metadata() {
