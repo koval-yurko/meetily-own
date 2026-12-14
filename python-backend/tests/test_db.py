@@ -61,6 +61,7 @@ def test_old_database_opens_and_is_migrated(tmp_path):
     assert all(ok == 1 for _, ok, _ in history)
     assert history[0][2].hex().upper() == SQLX_INITIAL_CHECKSUM
     assert "speaker" in {r[1] for r in conn.execute("PRAGMA table_info(transcripts)")}
+    assert conn.execute("SELECT keep_title FROM meetings WHERE id = 'm-old'").fetchone()[0] == 0
     # A 2nd start finds nothing to do.
     assert migrate(conn) == []
 

@@ -473,9 +473,12 @@ class Jobs:
                 title = result.pop("title")
                 with transaction(conn):
                     if _finish(conn, job.meeting_id, job.start, "completed", result=result, chunks=chunks, seconds=time.monotonic() - started) and title:
-                        if conn.execute("SELECT keep_title FROM meetings WHERE id = ?", (job.meeting_id,)).fetchone()["keep_title"] == 0:
-                            conn.execute("UPDATE meetings SET title = ?, updated_at = ? WHERE id = ?", (title, now(), job.meeting_id))
-                            conn.execute("UPDATE transcript_chunks SET meeting_name = ? WHERE meeting_id = ?", (title, job.meeting_id))
+                        conn.execute("UPDATE meetings SET title = ?, updated_at = ? WHERE id = ? AND keep_title = 0", (title, now(), job.meeting_id))
+                        conn.execute(
+                            "UPDATE transcript_chunks SET meeting_name = ? WHERE meeting_id = ?"
+                            " AND (SELECT keep_title FROM meetings WHERE id = ?) = 0",
+                            (title, job.meeting_id, job.meeting_id),
+                        )
                 log.info("Summary of %s completed: %d chunks in %.1f s", job.meeting_id, chunks, time.monotonic() - started)
             except LlmError as e:
                 log.warning("Summary of %s failed: %s", job.meeting_id, e.kind)
