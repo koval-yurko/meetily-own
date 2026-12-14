@@ -16,6 +16,7 @@ export interface RecordingPreferences {
   file_format: string;
   preferred_mic_device: string | null;
   preferred_system_device: string | null;
+  meeting_detection_enabled: boolean;
 }
 
 interface RecordingSettingsProps {
@@ -29,7 +30,8 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
     file_format: 'mp4',
     device_selection_version: [1, 1],
     preferred_mic_device: null,
-    preferred_system_device: null
+    preferred_system_device: null,
+    meeting_detection_enabled: true
   });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -244,6 +246,20 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
         <Switch
           checked={showRecordingNotification}
           onCheckedChange={handleNotificationToggle}
+        />
+      </div>
+
+      {/* Meeting Detection Toggle */}
+      <div className="flex items-center justify-between p-4 border rounded-lg">
+        <div className="flex-1">
+          <div className="font-medium">Detect calls</div>
+          <div className="text-sm text-gray-600">
+            Ask to record when a call starts in Zoom, Teams, Slack, Chrome or Safari
+          </div>
+        </div>
+        <Switch
+          checked={preferences.meeting_detection_enabled}
+          onCheckedChange={(enabled) => savePreferences({ ...preferences, meeting_detection_enabled: enabled })}
         />
       </div>
 
