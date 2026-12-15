@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useReducer, startTransition, useEffect, memo } from "react";
+import { useRef, useReducer, startTransition, useEffect, memo, useMemo } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useAutoScroll } from "@/hooks/useAutoScroll";
 import { useTranscriptStreaming } from "@/hooks/useTranscriptStreaming";
@@ -39,6 +39,24 @@ export interface VirtualizedTranscriptViewProps {
 // Threshold for enabling virtualization (below this, use simple rendering)
 const VIRTUALIZATION_THRESHOLD = 10;
 
+// Literal class names so that Tailwind keeps them.
+const SPEAKER_COLORS = [
+    'text-blue-700', 'text-emerald-700', 'text-amber-700', 'text-rose-700',
+    'text-violet-700', 'text-cyan-700', 'text-orange-700', 'text-fuchsia-700',
+];
+
+/** A color per speaker name, in the order the names first appear, so that up to 8 speakers never share a color. */
+export function speakerColors(segments: TranscriptSegmentData[]): Map<string, string> {
+    const colors = new Map<string, string>();
+    for (const { speaker } of segments) {
+        if (speaker && !colors.has(speaker)) colors.set(speaker, SPEAKER_COLORS[colors.size % SPEAKER_COLORS.length]);
+    }
+    return colors;
+}
+
+/** Lines of one speaker in a row read as one block: only the first line shows the time and the name. */
+const sameSpeaker = (a?: TranscriptSegmentData, b?: TranscriptSegmentData) => !!a?.speaker && a.speaker === b?.speaker;
+
 // Helper function to format seconds as recording-relative time [MM:SS]
 function formatRecordingTime(seconds: number | undefined): string {
     if (seconds === undefined) return '[--:--]';
@@ -69,23 +87,34 @@ const TranscriptSegment = memo(function TranscriptSegment({
     timestamp,
     text,
     speaker,
+    speakerColor,
     confidence,
     isStreaming,
     showConfidence,
+    continued,
+    continues,
 }: {
     id: string;
     timestamp: number;
     text: string;
     speaker?: string;
+    speakerColor?: string;
     confidence?: number;
     isStreaming: boolean;
     showConfidence: boolean;
+    /** The previous line has the same speaker. */
+    continued: boolean;
+    /** The next line has the same speaker. */
+    continues: boolean;
 }) {
     const displayText = cleanStopWords(text) || (text.trim() === '' ? '[Silence]' : text);
 
     return (
-        <div id={`segment-${id}`} className="mb-3">
+        <div id={`segment-${id}`} className={continues ? 'mb-1' : 'mb-3'}>
             <div className="flex items-start gap-2">
+                {continued ? (
+                    <span className="flex-shrink-0 min-w-[50px]" />
+                ) : (
                 <Tooltip>
                     <TooltipTrigger>
                         <span className="text-xs text-gray-400 mt-1 flex-shrink-0 min-w-[50px]">
@@ -98,8 +127,9 @@ const TranscriptSegment = memo(function TranscriptSegment({
                         )}
                     </TooltipContent>
                 </Tooltip>
+                )}
                 <div className="flex-1">
-                    {speaker && <p className="text-xs font-semibold text-gray-600">{speaker}</p>}
+                    {speaker && !continued && <p className={`text-xs font-semibold ${speakerColor ?? 'text-gray-600'}`}>{speaker}</p>}
                     {isStreaming ? (
                         <div className="bg-gray-100 border border-gray-200 rounded-lg px-3 py-2">
                             <p className="text-base text-gray-800 leading-relaxed">{displayText}</p>
@@ -223,6 +253,8 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
         return () => scrollElement.removeEventListener('scroll', handleScroll);
     }, [onLoadMore, hasMore, isLoadingMore, isRecording]);
 
+    const colors = useMemo(() => speakerColors(segments), [segments]);
+
     // Use simple rendering for small lists, virtualization for large lists
     const useVirtualization = segments.length >= VIRTUALIZATION_THRESHOLD;
 
@@ -297,9 +329,12 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
                                         timestamp={segment.timestamp}
                                         text={getDisplayText(segment)}
                                         speaker={segment.speaker}
+                                        speakerColor={colors.get(segment.speaker ?? '')}
                                         confidence={segment.confidence}
                                         isStreaming={isStreaming}
                                         showConfidence={showConfidence}
+                                        continued={sameSpeaker(segments[virtualRow.index - 1], segment)}
+                                        continues={sameSpeaker(segment, segments[virtualRow.index + 1])}
                                     />
                                 </div>
                             );
@@ -339,7 +374,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
                 // Simple rendering for small lists (better animations)
                 <>
                     <div className="space-y-1">
-                        {segments.map((segment) => {
+                        {segments.map((segment, index) => {
                             const isStreaming = streamingSegmentId === segment.id;
 
                             return (
@@ -354,9 +389,12 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
                                         timestamp={segment.timestamp}
                                         text={getDisplayText(segment)}
                                         speaker={segment.speaker}
+                                        speakerColor={colors.get(segment.speaker ?? '')}
                                         confidence={segment.confidence}
                                         isStreaming={isStreaming}
                                         showConfidence={showConfidence}
+                                        continued={sameSpeaker(segments[index - 1], segment)}
+                                        continues={sameSpeaker(segment, segments[index + 1])}
                                     />
                                 </motion.div>
                             );

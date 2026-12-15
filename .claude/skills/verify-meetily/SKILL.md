@@ -13,6 +13,8 @@ Feature recipes are in [features/README.md](features/README.md). Read the index,
 
 Test every change in the dev build (`launch`) before it is merged or released. Do not ask the owner whether to test, and do not propose "release, install, then test" in its place. The dev app starts its own sidecar from the worktree, and the worktree `.env` connects it to the real STT and LLM services. Propose a test of the installed release only when the dev build cannot show the change (for example signing, the DMG, the updater, or the bundled sidecar binary), and say why.
 
+Exception: the dev build loads its pages from the Next.js dev server, so the CSP in `tauri.conf.json` does not apply there (proven 2026-12-15: a sample blocked by the CSP played in dev). For a change to the CSP, or to anything the CSP can block (media from `blob:`, workers, fonts, frames), also check a local build that serves its own pages: from `frontend/`, `npx pnpm@11.22.0 tauri build --debug --no-bundle` (about 2 minutes when warm, no signing), then start `target/debug/meetily-own` from the repo root. Quit it with Cmd+Q so it stops its sidecar. It shares the data dir with the dev build, so stop the dev build first.
+
 ## Machine prerequisites (macOS, checked 2026-12-06 on arm64)
 
 - `cargo`/`rustc` from the Homebrew `rustup` keg. The script puts `/opt/homebrew/opt/rustup/bin` on PATH itself.

@@ -39,6 +39,30 @@ type Names = Record<string, string>;
 
 const namesOf = (speakers: Speaker[]): Names => Object.fromEntries(speakers.map(s => [s.label, s.name]));
 
+/** One dialog row: the labels that already share a saved name (diarization splits a person into several labels). */
+interface Row {
+  key: string;
+  labels: string[];
+  segments: number;
+  sample: Speaker['sample'];
+}
+
+function rowsOf(speakers: Speaker[]): Row[] {
+  const rows = new Map<string, Row>();
+  for (const s of speakers) {
+    const key = s.name; // the shown name: the label itself when the speaker has no name
+    const row = rows.get(key);
+    if (row) {
+      row.labels.push(s.label);
+      row.segments += s.segments;
+      row.sample ??= s.sample;
+    } else {
+      rows.set(key, { key, labels: [s.label], segments: s.segments, sample: s.sample });
+    }
+  }
+  return [...rows.values()];
+}
+
 /** Gives names to the speaker labels of a meeting ("Me", "Others", "Speaker N"), with a short audio sample of each. */
 export function NameSpeakersDialog({ open, onOpenChange, meetingId, onChanged }: NameSpeakersDialogProps) {
   const [data, setData] = useState<SpeakersResponse | null>(null);
@@ -76,12 +100,12 @@ export function NameSpeakersDialog({ open, onOpenChange, meetingId, onChanged }:
 
   useEffect(() => stop, []);
 
-  const play = async (speaker: Speaker) => {
+  const play = async (row: Row) => {
     stop();
-    if (!speaker.sample) return;
-    setPlaying(speaker.label);
+    if (!row.sample) return;
+    setPlaying(row.key);
     try {
-      const { start, end } = speaker.sample;
+      const { start, end } = row.sample;
       const response = await backendResponse(`${path}/clip?start=${start}&end=${end}`, {});
       const player = new Audio(URL.createObjectURL(await response.blob()));
       audio.current = player;
@@ -144,33 +168,40 @@ export function NameSpeakersDialog({ open, onOpenChange, meetingId, onChanged }:
           </p>
         ) : (
           <div className="space-y-3 max-h-[50vh] overflow-y-auto py-1">
-            {data.speakers.map(speaker => (
-              <div key={speaker.label} className="flex items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="shrink-0"
-                  disabled={!data.has_audio || !speaker.sample}
-                  onClick={() => (playing === speaker.label ? stop() : play(speaker))}
-                  title={!data.has_audio ? 'This meeting has no audio file' : playing === speaker.label ? 'Stop' : 'Play a sample'}
-                  aria-label={`${playing === speaker.label ? 'Stop' : 'Play'} the sample of ${speaker.label}`}
-                >
-                  {playing === speaker.label ? <Square className="h-4 w-4" /> : <Play className="h-4 w-4" />}
-                </Button>
-                <div className="w-28 shrink-0">
-                  <p className="text-sm font-medium text-gray-800">{speaker.label}</p>
-                  <p className="text-xs text-gray-500">{speaker.segments} {speaker.segments === 1 ? 'line' : 'lines'}</p>
+            {rowsOf(data.speakers).map(row => {
+              const title = row.labels.join(', ');
+              const name = names[row.labels[0]];
+              return (
+                <div key={row.key} className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="shrink-0"
+                    disabled={!data.has_audio || !row.sample}
+                    onClick={() => (playing === row.key ? stop() : play(row))}
+                    title={!data.has_audio ? 'This meeting has no audio file' : playing === row.key ? 'Stop' : 'Play a sample'}
+                    aria-label={`${playing === row.key ? 'Stop' : 'Play'} the sample of ${title}`}
+                  >
+                    {playing === row.key ? <Square className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+                  </Button>
+                  <div className="w-28 shrink-0">
+                    <p className="text-sm font-medium text-gray-800 truncate" title={title}>{title}</p>
+                    <p className="text-xs text-gray-500">{row.segments} {row.segments === 1 ? 'line' : 'lines'}</p>
+                  </div>
+                  <Input
+                    value={name === row.labels[0] ? '' : name ?? ''}
+                    placeholder={row.labels[0]}
+                    maxLength={100}
+                    aria-label={`Name of ${title}`}
+                    onChange={e => {
+                      const value = e.target.value;
+                      setNames(prev => ({ ...prev, ...Object.fromEntries(row.labels.map(l => [l, value])) }));
+                    }}
+                  />
                 </div>
-                <Input
-                  value={names[speaker.label] === speaker.label ? '' : names[speaker.label] ?? ''}
-                  placeholder={speaker.label}
-                  maxLength={100}
-                  aria-label={`Name of ${speaker.label}`}
-                  onChange={e => setNames(prev => ({ ...prev, [speaker.label]: e.target.value }))}
-                />
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
 
