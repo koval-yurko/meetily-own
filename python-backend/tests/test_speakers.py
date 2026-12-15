@@ -8,6 +8,7 @@ from fakes.fake_stt_server import GOOD_KEY
 from test_transcription import client, job_events, needs_ffmpeg, reset, server, tone_wav  # noqa: F401 (fixtures)
 
 from meetily_backend import speakers, transcription_jobs
+from meetily_backend.stt import words_to_segments
 
 
 def configure(c, server, diarize=False):
@@ -109,17 +110,59 @@ def test_sample_is_4_to_8_seconds_of_the_speaker(client, tmp_path):
 # --- batch -------------------------------------------------------------------------------------
 
 @needs_ffmpeg
-def test_import_numbers_speakers_per_part(client, server, tmp_path, monkeypatch):
-    monkeypatch.setattr(transcription_jobs, "PART_SECONDS", 15)  # 2 parts for a 25 s file
+def test_import_up_to_2_hours_is_1_compressed_request(client, server, tmp_path):
     configure(client, server, diarize=True)
     source = tmp_path / "meeting.wav"
     tone_wav(source, 25.0)
     job = client.post("/imports", json={"source_path": str(source), "title": "Call"}).json()["job_id"]
     done = job_events(client, job)[-1]
     assert done["type"] == "complete", done
-    # part 1: SPEAKER_00, SPEAKER_01; part 2: SPEAKER_00 again, but its own diarization: a new number
+    [(_, diarize, seconds)] = server.state.batch_calls  # 1 request for the whole file: 1 diarization
+    assert diarize == "true" and round(seconds) == 25
+    assert server.state.interaction_calls == []
     assert transcript(client, done["meeting_id"]) == [
-        ("batch 0", "Speaker 1", "Speaker 1"), ("batch 1", "Speaker 2", "Speaker 2"), ("batch 0", "Speaker 3", "Speaker 3")]
+        ("batch 0", "Speaker 1", "Speaker 1"), ("batch 1", "Speaker 2", "Speaker 2"), ("batch 2", "Speaker 1", "Speaker 1")]
+
+
+@needs_ffmpeg
+def test_import_over_2_hours_keeps_the_speakers_across_chunks(client, server, tmp_path, monkeypatch):
+    monkeypatch.setattr(transcription_jobs, "PART_SECONDS", 15)  # 2 chunks for a 25 s file
+    configure(client, server, diarize=True)
+    source = tmp_path / "meeting.wav"
+    tone_wav(source, 25.0)
+    job = client.post("/imports", json={"source_path": str(source), "title": "Call"}).json()["job_id"]
+    done = job_events(client, job)[-1]
+    assert done["type"] == "complete", done
+    assert server.state.batch_calls == []
+    first, second = server.state.interaction_calls
+    assert first[:4] == (["en"], True, [], None)
+    assert second[:4] == (["en"], True, ["spk_1", "spk_2"], "fake-embedding")  # the speakers of chunk 1 go back
+    # chunk 2 (15-25 s) starts with the voice of 10-15 s: it keeps its number
+    assert transcript(client, done["meeting_id"]) == [
+        ("batch 0", "Speaker 1", "Speaker 1"), ("batch 1", "Speaker 2", "Speaker 2"), ("batch 0", "Speaker 2", "Speaker 2")]
+
+
+@needs_ffmpeg
+def test_chunks_without_speakers_use_the_openai_route(client, server, tmp_path, monkeypatch):
+    monkeypatch.setattr(transcription_jobs, "PART_SECONDS", 15)
+    configure(client, server, diarize=False)
+    source = tmp_path / "meeting.wav"
+    tone_wav(source, 25.0)
+    job = client.post("/imports", json={"source_path": str(source), "title": "Call"}).json()["job_id"]
+    assert job_events(client, job)[-1]["type"] == "complete"
+    assert [c[1] for c in server.state.batch_calls] == ["false", "false"] and server.state.interaction_calls == []
+
+
+def test_words_become_lines_at_a_speaker_change_a_pause_or_30_s():
+    words = [("Hello", 0.0, 0.5, "spk_1"), ("there", 0.6, 1.0, "spk_1"),  # 1 line
+             ("Hi", 1.1, 1.4, "spk_2"),  # speaker change
+             ("again", 2.5, 3.0, "spk_2"),  # pause of 1.1 s
+             ("", 3.1, 3.2, "spk_2")]  # empty words are dropped
+    words += [(f"w{i}", 4.0 + i, 4.5 + i, "spk_1") for i in range(40)]  # 4-43.5 s: a new line before 30 s
+    lines = words_to_segments(words)
+    assert [(x.text, x.start_s, x.end_s, x.speaker) for x in lines[:3]] == [
+        ("Hello there", 0.0, 1.0, "spk_1"), ("Hi", 1.1, 1.4, "spk_2"), ("again", 2.5, 3.0, "spk_2")]
+    assert [(x.text.split()[0], x.start_s, x.end_s) for x in lines[3:]] == [("w0", 4.0, 33.5), ("w30", 34.0, 43.5)]
 
 
 @needs_ffmpeg

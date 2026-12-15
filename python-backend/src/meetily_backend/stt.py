@@ -1,12 +1,14 @@
 """STT interfaces (docs/architecture/model-interfaces.md sections 2 and 3) and their adapters for
-STT-B Whisper turbo: the live `/v1/listen` WebSocket (Deepgram-style) and the OpenAI-compatible
-batch `POST /v1/audio/transcriptions`. Both use 1 gateway URL and 1 API key (Bearer).
+STT-B Whisper turbo: the live `/v1/listen` WebSocket (Deepgram-style), the OpenAI-compatible
+batch `POST /v1/audio/transcriptions` and, for chunks of recordings over 2 hours with speakers,
+`POST /v1beta/interactions`. All use 1 gateway URL and 1 API key (Bearer).
 
 Errors are SttError with a kind from section 5. Logs carry the kind, the HTTP status or close code
 and the time, never audio, transcript text or keys.
 """
 
 import asyncio
+import base64
 import io
 import json
 import logging
@@ -35,7 +37,7 @@ HEALTH_TIMEOUT = 300.0  # the gateway deadline; a cold start takes 1-4 minutes
 UPGRADE_TIMEOUT = 300.0
 RESULTS_TIMEOUT = 15.0  # no Results while speech is sent
 CLOSE_TIMEOUT = 10.0  # CloseStream to close on stop
-BATCH_PART_TIMEOUT = 180.0
+BATCH_PART_TIMEOUT = 1800.0  # 2 h of audio take about 7 min of GPU time, plus a cold start
 TEST_TIMEOUT = 10.0
 
 # Section 5 retries.
@@ -521,23 +523,16 @@ class ListenStream:
 
 
 class BatchSTT:
-    """Section 3: OpenAI-compatible transcriptions through the gateway, 1 file (≤ 30 min, ≤ 25 MB) per call."""
+    """Section 3: transcriptions through the gateway, 1 file (≤ 2 h, ≤ 25 MB) per call."""
 
     def __init__(self, warming_wait: float = WARMING_WAIT, warming_delay: float = BATCH_WARMING_DELAY,
                  retry_delays: tuple[float, ...] = RETRY_DELAYS):
         self.warming_wait, self.warming_delay, self.retry_delays = warming_wait, warming_delay, retry_delays
 
-    async def _post(self, data: bytes, filename: str, cfg: SttConfig, timeout: float) -> dict:
-        form = {"model": "whisper-1", "response_format": "verbose_json", "timestamp_granularities[]": "segment",
-                "diarize": "true" if cfg.diarize else "false"}
-        if cfg.language:
-            form["language"] = cfg.language
+    async def _post(self, path: str, cfg: SttConfig, timeout: float, **request) -> dict:
         try:
             async with httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=10.0)) as client:
-                response = await client.post(
-                    cfg.base_url.rstrip("/") + "/v1/audio/transcriptions",
-                    headers=_headers(cfg.api_key), data=form, files={"file": (filename, data)},
-                )
+                response = await client.post(cfg.base_url.rstrip("/") + path, headers=_headers(cfg.api_key), **request)
         except httpx.TimeoutException:
             log.warning("STT batch: timeout")
             raise SttError("timeout") from None
@@ -550,13 +545,12 @@ class BatchSTT:
         except ValueError:
             raise SttError("transient", "The transcription service sent an answer that is not JSON.") from None
 
-    async def transcribe_bytes(self, data: bytes, filename: str, cfg: SttConfig, timeout: float = BATCH_PART_TIMEOUT) -> list[SttSegment]:
+    async def _post_retrying(self, path: str, cfg: SttConfig, timeout: float, **request) -> dict:
         """With the section 5 retries: warming every 30 s up to 5 min; transient/timeout 1, 2, 4 s."""
         started, retry = time.monotonic(), 0
         while True:
             try:
-                body = await self._post(data, filename, cfg, timeout)
-                break
+                return await self._post(path, cfg, timeout, **request)
             except SttError as e:
                 if e.kind == "warming" and time.monotonic() - started + self.warming_delay <= self.warming_wait:
                     await asyncio.sleep(self.warming_delay)
@@ -565,6 +559,14 @@ class BatchSTT:
                     retry += 1
                 else:
                     raise
+
+    async def transcribe_bytes(self, data: bytes, filename: str, cfg: SttConfig, timeout: float = BATCH_PART_TIMEOUT) -> list[SttSegment]:
+        form = {"model": "whisper-1", "response_format": "verbose_json", "timestamp_granularities[]": "segment",
+                "diarize": "true" if cfg.diarize else "false"}
+        if cfg.language:
+            form["language"] = cfg.language
+        body = await self._post_retrying("/v1/audio/transcriptions", cfg, timeout, data=form,
+                                         files={"file": (filename, data)})
         segments = []
         for s in body.get("segments") or []:
             text = (s.get("text") or "").strip()
@@ -574,8 +576,45 @@ class BatchSTT:
             segments.append(SttSegment(body["text"].strip(), 0.0, float(body.get("duration") or 0.0)))
         return segments
 
+    async def transcribe_chunk(self, path: Path, cfg: SttConfig, carry: dict | None) -> tuple[list[SttSegment], dict]:
+        """Section 3.3: 1 chunk of a recording over 2 hours, with speakers. `carry` is the answer of the
+        chunk before (its speakers as known_speakers), so a voice keeps its label in all chunks.
+        Returns the segments and the carry for the next chunk. The carry holds voice vectors
+        (biometric data): keep it in memory for this job only."""
+        config = {"mode": {"type": "verbatim", "diarization_mode": "speaker", "timestamp_granularities": ["word"]},
+                  "speaker_vectors": True, **(carry or {})}
+        if cfg.language:
+            config["language_codes"] = [cfg.language]
+        body = await self._post_retrying("/v1beta/interactions", cfg, BATCH_PART_TIMEOUT, json={
+            "input": [{"type": "audio", "data": base64.b64encode(path.read_bytes()).decode()}],
+            "generation_config": {"transcription_config": config}})
+        try:
+            words = [(w["text"].strip(), float(w["start_offset"].rstrip("s")), float(w["end_offset"].rstrip("s")),
+                      w.get("speaker"))
+                     for w in body["steps"][0]["content"][0].get("annotations", []) if w.get("type") == "word_info"]
+            carry = {"known_speakers": body["speakers"], "embedding_model": body["setup"]["diarization"]}
+        except (KeyError, IndexError, TypeError, ValueError, AttributeError):
+            raise SttError("transient", "The transcription service sent an answer in an unknown format.") from None
+        return words_to_segments(words), carry
+
     async def transcribe_file(self, path: Path, cfg: SttConfig) -> list[SttSegment]:
         return await self.transcribe_bytes(path.read_bytes(), path.name, cfg)
+
+
+def words_to_segments(words: list[tuple[str, float, float, str | None]], pause: float = 0.8,
+                      longest: float = 30.0) -> list[SttSegment]:
+    """Words (text, start, end, speaker) to lines, as the OpenAI route of the gateway makes them:
+    a new line at a speaker change, at a pause of `pause` s or more, or before it grows past `longest` s."""
+    segments: list[SttSegment] = []
+    for text, start, end, speaker in words:
+        if not text:
+            continue
+        last = segments[-1] if segments else None
+        if last and last.speaker == speaker and start - last.end_s < pause and end - last.start_s <= longest:
+            last.text, last.end_s = f"{last.text} {text}", end
+        else:
+            segments.append(SttSegment(text, start, end, None, speaker))
+    return segments
 
 
 # --- "Test connection" (section 7) -------------------------------------------------------------

@@ -1,12 +1,15 @@
 """A fake STT-B gateway for tests (model-interfaces.md section 8): GET /health, POST
-/v1/audio/transcriptions (verbose_json) and the /v1/listen WebSocket (Status, partial and final
-Results, Finalize, CloseStream, Metadata, Reconnect, close codes). Runs on a real port, so the
-adapters are tested at the production boundary.
+/v1/audio/transcriptions (verbose_json), POST /v1beta/interactions (word annotations and speaker
+vectors) and the /v1/listen WebSocket (Status, partial and final Results, Finalize, CloseStream,
+Metadata, Reconnect, close codes). Runs on a real port, so the adapters are tested at the
+production boundary.
 
 The text is fixed: each final is "final <n>" (n counts the finals of 1 connection); each batch
-file gives 1 segment per started 10 s of audio, "batch <i>".
+file gives 1 segment per started 10 s of audio, "batch <i>" (interactions: the 2 words "batch", "<i>").
+Batch audio is WAV or Ogg Opus.
 """
 
+import base64
 import io
 import json
 import socket
@@ -22,6 +25,23 @@ GOOD_KEY = "good-stt-key"
 BYTES_PER_SECOND = 32000
 
 
+def audio_seconds(data: bytes) -> float | None:
+    """The length of a WAV or Ogg Opus file; None when it does not decode."""
+    if data.startswith(b"OggS") and b"OpusHead" in data:
+        pre_skip = int.from_bytes(data[data.index(b"OpusHead") + 10:][:2], "little")
+        last = data.rindex(b"OggS")  # the granule position of the last page: 48 kHz samples
+        samples = int.from_bytes(data[last + 6:last + 14], "little", signed=True) - pre_skip
+        return round(samples / 48000, 1)  # without the few ms of encoder padding at the end
+    try:
+        with wave.open(io.BytesIO(data)) as w:
+            return w.getnframes() / w.getframerate()
+    except (wave.Error, EOFError):
+        return None
+
+
+VOICES = ("voice-a", "voice-b")  # the "voice vector" of each fake voice
+
+
 def make_app() -> FastAPI:
     app = FastAPI()
     s = app.state
@@ -33,6 +53,7 @@ def make_app() -> FastAPI:
     s.reconnect_after_bytes = None  # send Reconnect after this much audio on a connection
     s.connections = 0
     s.batch_calls = []  # (language, diarize, seconds) of each batch call
+    s.interaction_calls = []  # (language codes, speaker_vectors, known labels, embedding_model, seconds)
     s.live_queries = []
     s.audio_bytes = 0  # audio received on all live connections
 
@@ -56,11 +77,8 @@ def make_app() -> FastAPI:
             s.cold_batch -= 1
             return JSONResponse({"error": {"message": "models loading"}}, status_code=503)
         form = await request.form()
-        data = await form["file"].read()
-        try:
-            with wave.open(io.BytesIO(data)) as w:
-                seconds = w.getnframes() / w.getframerate()
-        except (wave.Error, EOFError):
+        seconds = audio_seconds(await form["file"].read())
+        if seconds is None:
             return JSONResponse({"error": {"message": "audio does not decode", "code": "bad_audio"}}, status_code=400)
         s.batch_calls.append((form.get("language"), form.get("diarize"), seconds))
         segments = []
@@ -74,6 +92,41 @@ def make_app() -> FastAPI:
             start, i = end, i + 1
         return {"task": "transcribe", "language": form.get("language") or "en", "duration": seconds,
                 "text": "".join(x["text"] for x in segments), "segments": segments}
+
+    @app.post("/modal/v1beta/interactions")
+    async def interactions(request: Request):
+        """2 voices take turns every 10 s. Chunk n starts with voice n % 2, so a client that does not
+        send the speakers of the chunk before back as known_speakers gets swapped labels."""
+        if not authorized(request.headers):
+            return JSONResponse({"error": {"message": "invalid api key", "type": "auth"}}, status_code=401)
+        body = await request.json()
+        config = body["generation_config"]["transcription_config"]
+        seconds = audio_seconds(base64.b64decode(body["input"][0]["data"]))
+        if seconds is None:
+            return JSONResponse({"error": {"message": "audio does not decode", "code": "bad_audio"}}, status_code=400)
+        known = config.get("known_speakers") or []
+        s.interaction_calls.append((config.get("language_codes"), config.get("speaker_vectors"),
+                                    [k["label"] for k in known], config.get("embedding_model"), seconds))
+        first = (len(s.interaction_calls) - 1) % 2
+        speakers = [dict(k) for k in known]
+        label_of = {k["samples"][0]["embedding"]: k["label"] for k in known}
+        words, start, i = [], 0.0, 0
+        while start < seconds:
+            end = min(start + 10.0, seconds)
+            voice = VOICES[(first + i) % 2]
+            if voice not in label_of:
+                label_of[voice] = f"spk_{len(label_of) + 1}"
+                speakers.append({"label": label_of[voice], "id": f"id-{voice}",
+                                 "samples": [{"id": f"s-{voice}", "embedding": voice}]})
+            mid = (start + end) / 2
+            for text, a, b in (("batch", start, mid), (f"{i}", mid, end)):
+                words.append({"type": "word_info", "text": text, "speaker": label_of[voice],
+                              "start_offset": f"{a:.3f}s", "end_offset": f"{b:.3f}s"})
+            start, i = end, i + 1
+        text = " ".join(w["text"] for w in words)
+        return {"id": "fake", "status": "completed", "output_text": text, "audio_seconds": seconds,
+                "steps": [{"type": "model_output", "content": [{"type": "text", "text": text, "annotations": words}]}],
+                "speakers": speakers, "setup": {"diarization": "fake-embedding"}}
 
     @app.websocket("/modal/v1/listen")
     async def listen(ws: WebSocket):

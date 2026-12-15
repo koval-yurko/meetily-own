@@ -33,6 +33,7 @@ def reset(server, monkeypatch, tmp_path):
     st.cold_health = st.cold_batch = st.warming_closes = st.reject_live_429 = 0
     st.drop_after_bytes = st.reconnect_after_bytes = None
     st.batch_calls.clear()
+    st.interaction_calls.clear()
     monkeypatch.setattr(stt, "RETRY_DELAYS", (0.05, 0.05, 0.05))
     monkeypatch.setattr(transcription_jobs, "recordings_dir", lambda: tmp_path / "recordings")
 
