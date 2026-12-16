@@ -1,8 +1,9 @@
 """Audio import and re-transcription through the batch STT (model-interfaces.md section 3).
 
-The shared ffmpeg (--ffmpeg-path) converts the file to 16 kHz mono WAV parts of 10 minutes or
-less; each part goes to POST /v1/audio/transcriptions and its segment times get the part's start
-time. The job writes the meeting and its transcripts (this process owns the tables, refactor-plan
+The shared ffmpeg (--ffmpeg-path) converts the file to 16 kHz mono Opus parts of 2 hours or less.
+A part goes to POST /v1/audio/transcriptions (section 3.2), or, for a recording over 2 hours with
+speakers, to POST /v1beta/interactions with the speakers of the part before (section 3.3). Segment
+times get the part's start time. The job writes the meeting and its transcripts (this process owns the tables, refactor-plan
 rule 4), then transcripts.json and metadata.json in the meeting folder.
 
 1 job at a time (the service decodes 1 file at a time). Progress: Server-Sent Events.

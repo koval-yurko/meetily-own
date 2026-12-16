@@ -107,6 +107,30 @@ def test_sample_is_4_to_8_seconds_of_the_speaker(client, tmp_path):
                      "Others": {"start": 31.0, "end": 33.0}}  # no segment of 4 s: the longest one
 
 
+def test_live_speakers_and_library_names_are_saved(client, tmp_path):
+    folder = recording(tmp_path, [[0.0, 4.5]])  # the microphone is active for the first line only
+    segments = [
+        {"text": "hi", "timestamp": "10:00", "audio_start_time": 0.0, "audio_end_time": 4.0, "speaker": "Speaker 1"},
+        {"text": "hello", "timestamp": "10:00", "audio_start_time": 5.0, "audio_end_time": 8.0, "speaker": "Speaker 2"},
+        {"text": "so", "timestamp": "10:00", "audio_start_time": 9.0, "audio_end_time": 12.0, "speaker": "Speaker 2",
+         "speaker_name": "Anna"},  # matched to the library later: the name holds for the earlier line too
+        {"text": "yes", "timestamp": "10:00", "audio_start_time": 13.0, "audio_end_time": 14.0, "speaker": "Speaker 3"},
+    ]
+    client.post("/meetings", json={"meeting_title": "Live", "folder_path": str(folder), "transcripts": segments})
+    meeting_id = client.get("/meetings").json()[0]["id"]
+    assert transcript(client, meeting_id) == [("hi", "Me", "Me"), ("hello", "Speaker 2", "Anna"),
+                                              ("so", "Speaker 2", "Anna"), ("yes", "Speaker 3", "Speaker 3")]
+    names = {s["label"]: s["name"] for s in client.get(f"/meetings/{meeting_id}/speakers").json()["speakers"]}
+    assert names == {"Me": "Me", "Speaker 2": "Anna", "Speaker 3": "Speaker 3"}
+
+
+def test_live_save_without_speakers_still_works(client, tmp_path):
+    folder = recording(tmp_path, [[0.0, 4.5]])
+    live_meeting(client, folder, [(0.0, 4.0), (5.0, 8.0)])  # old clients send no speaker
+    meeting_id = client.get("/meetings").json()[0]["id"]
+    assert [r[1] for r in transcript(client, meeting_id)] == ["Me", "Others"]
+
+
 # --- batch -------------------------------------------------------------------------------------
 
 @needs_ffmpeg

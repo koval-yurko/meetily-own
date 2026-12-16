@@ -10,8 +10,8 @@ export interface Transcript {
   audio_start_time?: number; // Seconds from recording start (e.g., 125.3)
   audio_end_time?: number;   // Seconds from recording start (e.g., 128.6)
   duration?: number;          // Segment duration in seconds (e.g., 3.3)
-  speaker?: string;           // Speaker label: "Me", "Others" or "Speaker N" (saved meetings only)
-  speaker_name?: string;      // The label, or the name the user gave it in Name Speakers
+  speaker?: string;           // Speaker label: "Me", "Others" or "Speaker N" (live: "Speaker N" from the service)
+  speaker_name?: string;      // Saved: the label or the user's name for it. Live: the speaker library name, if matched
 }
 
 export interface TranscriptUpdate {
@@ -26,6 +26,8 @@ export interface TranscriptUpdate {
   audio_start_time: number; // Seconds from recording start
   audio_end_time: number;   // Seconds from recording start
   duration: number;          // Segment duration in seconds
+  speaker?: string | null;      // "Speaker N" from the live speaker route
+  speaker_name?: string | null; // the speaker library name of that voice, once matched
 }
 
 export interface Block {

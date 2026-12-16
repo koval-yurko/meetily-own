@@ -79,6 +79,8 @@ class SttResult:
     end_s: float
     confidence: float | None
     language: str | None
+    speaker: str | None = None       # section 2.3: "Speaker N", the same for 1 voice in the whole recording
+    speaker_name: str | None = None  # section 2.3: the speaker library name of that voice, once matched
 
 @dataclass
 class SttStreamConfig:
@@ -127,6 +129,27 @@ The adapter handles drops: on a close other than 1000, it opens a new connection
 
 Phase 4 implementation details: because 1 stream can span several connections, the stream (not the session) owns the time table, and `send_audio` takes the recording time of the chunk. Audio that got no final on a connection that closed (a drop, or audio sent after `Reconnect` arrived) is sent again first on the next connection; a `CloseStream` that went to a closing connection is sent again too. On stop, the adapter does not wait for a new connection, and it waits at most 15 s for the close (a connection that is still opening during a cold start is dropped); what is left is filled by re-transcription. The first dropped speech (gap) and a stop timeout are reported as errors, so the app shows "Transcription unavailable" and offers re-transcription after stop.
 
+
+### 2.3 Speakers: `GET /v1/listen/speakers` (WebSocket) and the speaker library
+
+The app records live meetings through `/v1/listen/speakers` (STT-B image `0.3.2` or later). It is the protocol of section 2.2, plus a speaker for each word (contract: `infra/api/live-listen.yaml` in the model repository):
+
+- Each word of a `Results` has `speaker`, an integer from 0 in order of first speech (up to 8 speakers). The adapter splits a final into 1 line per run of words of 1 speaker. Partials keep 1 line and no speaker (the app does not show partials).
+- `Status` has `session` and `resumed`. The adapter sends `session=<id>` on every new connection (after a drop or `Reconnect`), so the speaker numbers continue (`resumed: true`). When the service lost the session (`resumed: false`: 10 minutes passed or the model restarted), the numbers start again. The adapter then gives the new numbers new labels, so 2 people never share 1 label; the user joins them in Name Speakers.
+- The adapter maps the service numbers to "Speaker 1", "Speaker 2", ... in order of first speech in the recording.
+
+Names from the speaker library (the STT API of the same gateway; these routes take the key as `x-api-key`, not as `Authorization: Bearer`):
+
+1. At the first connection of a session, the adapter calls `POST {STT_BASE_URL}/v1beta/speakers/known` (body `{}`: all speakers with samples) and `GET {STT_BASE_URL}/v1beta/speakers` (id to name), once per recording.
+2. It sends `{"type": "Configure", "known_speakers": [...], "embedding_model": "..."}` right after `Status`. A resumed session keeps its library, so the adapter does not send it again.
+3. The service sends `{"type": "SpeakerMatch", "speaker": n, "known": "<id>" | null, "similarity": x}` when a speaker with 10 s or more of speech matches a library speaker, or loses the match. Later lines of that speaker carry the library name (`speaker_name`).
+4. When the library calls fail, the recording goes on: the speakers stay numbers, and only the log has the error kind.
+
+`known_speakers` holds voice vectors (biometric data). The adapter keeps it in memory for the recording only. It never saves or logs it.
+
+Saving (`POST /meetings`): each segment can carry `speaker` and `speaker_name`. A segment that is at least half in the microphone activity is still "Me". The last library name of each label goes to `meetings.speaker_names`, so it names the earlier lines of that voice too, and Name Speakers can change it.
+
+Known limit: Rust keeps its own copy of the live lines (`get_transcript_history`, `transcripts.json`) without speakers. The transcript after a page reload during a recording therefore has no live speakers for the lines before the reload.
 ---
 
 ## 3. Batch STT
@@ -323,7 +346,7 @@ Each test reports `ok`, `warming` or an error kind from section 5.
 
 There are no local models, so tests and the [verify-meetily skill](../../.claude/skills/verify-meetily/SKILL.md) need stand-ins for the services:
 
-- `python-backend/tests/fakes/fake_stt_server.py`: a small server with `GET /health`, `POST /v1/audio/transcriptions` (section 3.2, WAV or Ogg Opus), `POST /v1beta/interactions` (section 3.3: 2 voices that swap order in each chunk, so a test sees when the known speakers are not sent back) and the `/v1/listen` WebSocket (section 2.2: `Status`, partial and final `Results`, `Finalize`, `CloseStream`, `Metadata`, `Reconnect`, close codes). It can simulate a cold start and a dropped connection. It returns fixed text for known synthetic audio (made with `say`).
+- `python-backend/tests/fakes/fake_stt_server.py`: a small server with `GET /health`, the `/v1/listen/speakers` WebSocket and the speaker library routes (section 2.3: 2 voices per final, sessions that resume or not, 1 library speaker "Anna"), `POST /v1/audio/transcriptions` (section 3.2, WAV or Ogg Opus), `POST /v1beta/interactions` (section 3.3: 2 voices that swap order in each chunk, so a test sees when the known speakers are not sent back) and the `/v1/listen` WebSocket (section 2.2: `Status`, partial and final `Results`, `Finalize`, `CloseStream`, `Metadata`, `Reconnect`, close codes). It can simulate a cold start and a dropped connection. It returns fixed text for known synthetic audio (made with `say`).
 - `python-backend/tests/fakes/fake_llm_server.py`: an OpenAI-compatible `/v1/models` and `/v1/chat/completions` that returns a fixed summary.
 - Contract tests run each adapter against the fakes.
 

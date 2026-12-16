@@ -46,6 +46,7 @@ LIVE_WARMING_DELAY = 5.0
 BATCH_WARMING_DELAY = 30.0
 RETRY_DELAYS = (1.0, 2.0, 4.0)
 KEEPALIVE_EVERY = 5.0
+LIBRARY_TIMEOUT = 30.0
 MAX_QUEUE_SECONDS = 60.0  # audio kept while the connection is down; older audio is a gap
 
 MESSAGES: dict[str, str] = {
@@ -83,6 +84,8 @@ class SttResult:
     end_s: float
     confidence: float | None
     language: str | None
+    speaker: str | None = None  # live with speakers: "Speaker N", the same for 1 voice in the whole recording
+    speaker_name: str | None = None  # the speaker library name of that voice, once the service matched it
 
 
 @dataclass
@@ -181,18 +184,37 @@ async def wake(cfg: SttConfig, wait: float = WARMING_WAIT, delay: float = BATCH_
 # --- live: /v1/listen --------------------------------------------------------------------------
 
 
-def listen_url(base_url: str, language: str | None) -> str:
-    """wss://<gateway>/<prefix>/v1/listen?... from the gateway base URL."""
+def listen_url(base_url: str, language: str | None, speakers: bool = False, session: str | None = None) -> str:
+    """wss://<gateway>/<prefix>/v1/listen?... (or /v1/listen/speakers) from the gateway base URL."""
     parts = urlsplit(base_url.rstrip("/"))
     scheme = "ws" if parts.scheme == "http" else "wss"
-    query = urlencode({
+    params = {
         "language": language or "multi",
         "interim_results": "true",
         "encoding": "linear16",
         "sample_rate": SAMPLE_RATE,
         "channels": 1,
-    })
-    return urlunsplit((scheme, parts.netloc, parts.path + "/v1/listen", query, ""))
+    }
+    if session:
+        params["session"] = session
+    path = "/v1/listen/speakers" if speakers else "/v1/listen"
+    return urlunsplit((scheme, parts.netloc, parts.path + path, urlencode(params), ""))
+
+
+async def speaker_library(cfg: SttConfig, timeout: float = LIBRARY_TIMEOUT) -> tuple[dict, dict[str, str]]:
+    """Section 2.3: the Configure message for /v1/listen/speakers and the names of the library speakers
+    (id -> name). The Configure holds voice vectors (biometric data): keep it in memory only, never log it."""
+    base = cfg.base_url.rstrip("/")
+    headers = {"x-api-key": cfg.api_key} if cfg.api_key else {}  # the library routes do not take Bearer
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        known = await client.post(base + "/v1beta/speakers/known", headers=headers, json={})
+        listed = await client.get(base + "/v1beta/speakers", headers=headers)
+    _raise_for(known, "library")
+    _raise_for(listed, "library")
+    body = known.json()
+    names = {s["id"]: s["name"] for s in listed.json().get("speakers", []) if s.get("id") and s.get("name")}
+    return ({"type": "Configure", "known_speakers": body.get("known_speakers", []),
+             "embedding_model": body.get("embedding_model")}, names)
 
 
 class TimeMap:
@@ -237,8 +259,15 @@ class ListenStream:
     `results()` yields SttResult in recording time, and SttError for each problem to report.
     """
 
-    def __init__(self, cfg: SttConfig, connect_timeout: float = UPGRADE_TIMEOUT, warming_wait: float = WARMING_WAIT):
+    def __init__(self, cfg: SttConfig, connect_timeout: float = UPGRADE_TIMEOUT, warming_wait: float = WARMING_WAIT,
+                 speakers: bool = False):
         self.cfg = cfg
+        self.speakers = speakers  # /v1/listen/speakers: a speaker per word, names from the speaker library
+        self._session_id: str | None = None  # sent again on a reconnect, so the speaker numbers continue
+        self._generation = 0  # +1 for each session the service did not resume: its numbers start again
+        self._labels: dict[tuple[int, int], str] = {}  # (generation, service number) -> "Speaker N"
+        self._names: dict[str, str] = {}  # "Speaker N" -> library name
+        self._library: tuple[dict, dict[str, str]] | None = None
         self.connect_timeout = connect_timeout
         self.warming_wait = warming_wait
         self._outbox: deque = deque()  # _Audio | "finalize" | "close"
@@ -327,7 +356,7 @@ class ListenStream:
                     break  # stop: nothing more to send on a new connection
                 try:
                     ws = await asyncio.wait_for(
-                        connect(listen_url(self.cfg.base_url, self.cfg.language),
+                        connect(listen_url(self.cfg.base_url, self.cfg.language, self.speakers, self._session_id),
                                 additional_headers=_headers(self.cfg.api_key), max_size=2**22,
                                 open_timeout=None, ping_interval=20, ping_timeout=20),
                         self.connect_timeout,
@@ -403,7 +432,7 @@ class ListenStream:
         caller connects again. Raises SttError for close codes the caller must handle."""
         times = TimeMap()
         ready = asyncio.Event()
-        state = {"awaiting": False, "sent_at": 0.0, "reconnect": False}
+        state = {"awaiting": False, "sent_at": 0.0, "reconnect": False, "resumed": False}
 
         async def reader() -> None:
             try:
@@ -421,7 +450,16 @@ class ListenStream:
                     continue
                 kind = msg.get("type")
                 if kind == "Status" and msg.get("state") == "ready":
+                    if self.speakers:
+                        state["resumed"] = bool(msg.get("resumed"))
+                        if not state["resumed"]:
+                            self._generation += 1
+                        self._session_id = msg.get("session") or None
                     ready.set()
+                elif kind == "SpeakerMatch" and self.speakers:
+                    self._match(msg)
+                elif kind == "Error":
+                    log.warning("STT live: the service reported an error (speaker library)")
                 elif kind == "Results":
                     state["awaiting"] = False
                     alt = (msg.get("channel", {}).get("alternatives") or [{}])[0]
@@ -430,7 +468,12 @@ class ListenStream:
                     end = start + float(msg.get("duration", 0.0))
                     if msg.get("is_final"):
                         self._unconfirmed = [(e, a) for e, a in self._unconfirmed if e > end + 0.01]
-                    if text:
+                    runs = self._speaker_runs(alt.get("words") or []) if self.speakers and msg.get("is_final") else []
+                    for run_text, a, b, speaker in runs:
+                        self._results.put_nowait(SttResult(
+                            run_text, True, times.to_recording(a), times.to_recording(b, end=True),
+                            alt.get("confidence"), alt.get("language"), speaker, self._names.get(speaker)))
+                    if text and not runs:
                         self._results.put_nowait(SttResult(
                             text=text,
                             is_final=bool(msg.get("is_final")),
@@ -452,6 +495,8 @@ class ListenStream:
                 if reader_task.done():
                     raise self._close_error(ws)
                 raise SttError("timeout")
+            if self.speakers and not state["resumed"]:
+                await self._configure(ws)  # a resumed session keeps its library
             last_sent = time.monotonic()
             while True:
                 if reader_task.done():
@@ -505,6 +550,49 @@ class ListenStream:
             raise self._close_error(ws) from None
         finally:
             reader_task.cancel()
+
+    # -- speakers (/v1/listen/speakers) --
+
+    def _label(self, number: int) -> str:
+        """The service numbers speakers from 0 per session; a label stays the same for the whole recording."""
+        return self._labels.setdefault((self._generation, number), f"Speaker {len(self._labels) + 1}")
+
+    def _speaker_runs(self, words: list[dict]) -> list[tuple[str, float, float, str | None]]:
+        """A final split into lines of 1 speaker each: (text, start, end, label) in connection time."""
+        runs: list[list] = []
+        for w in words:
+            text = (w.get("punctuated_word") or w.get("word") or "").strip()
+            if not text:
+                continue
+            n = w.get("speaker")
+            label = self._label(int(n)) if isinstance(n, int) else None
+            if runs and runs[-1][3] == label:
+                runs[-1][0] += " " + text
+                runs[-1][2] = float(w.get("end", runs[-1][2]))
+            else:
+                runs.append([text, float(w.get("start", 0.0)), float(w.get("end", 0.0)), label])
+        return [tuple(r) for r in runs]
+
+    def _match(self, msg: dict) -> None:
+        """SpeakerMatch: a speaker number matched (or lost) a library speaker."""
+        if not isinstance(msg.get("speaker"), int):
+            return
+        label = self._label(msg["speaker"])
+        name = self._library[1].get(msg.get("known") or "") if self._library else None
+        if name:
+            self._names[label] = name
+        else:
+            self._names.pop(label, None)
+
+    async def _configure(self, ws: ClientConnection) -> None:
+        """Sends the speaker library once per new session. Without it the speakers stay numbers."""
+        try:
+            if self._library is None:
+                self._library = await speaker_library(self.cfg)
+            if self._library[0]["known_speakers"]:
+                await ws.send(json.dumps(self._library[0]))
+        except (SttError, httpx.HTTPError, ValueError, KeyError) as e:
+            log.warning("STT live: no speaker library (%s); the speakers stay numbers", getattr(e, "kind", type(e).__name__))
 
     @staticmethod
     def _close_error(ws: ClientConnection) -> SttError:

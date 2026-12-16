@@ -34,6 +34,11 @@ def reset(server, monkeypatch, tmp_path):
     st.drop_after_bytes = st.reconnect_after_bytes = None
     st.batch_calls.clear()
     st.interaction_calls.clear()
+    st.sessions.clear()
+    st.configures.clear()
+    st.forget_sessions, st.library_calls = False, 0
+    st.live_queries.clear()
+    st.connections = 0
     monkeypatch.setattr(stt, "RETRY_DELAYS", (0.05, 0.05, 0.05))
     monkeypatch.setattr(transcription_jobs, "recordings_dir", lambda: tmp_path / "recordings")
 
@@ -140,12 +145,52 @@ def test_transcribe_maps_stream_time_to_recording_time(client, server):
     configure(client, server)
     with client.websocket_connect("/transcribe", headers=AUTH) as ws:
         messages = stream_chunks(ws, [(12.0, 2.0), (40.5, 1.0)])
-    finals = [(m["text"], m["audio_start_time"], m["audio_end_time"], m["sequence_id"])
+    finals = [(m["text"], m["audio_start_time"], m["audio_end_time"], m["sequence_id"], m["speaker"], m["speaker_name"])
               for m in messages if m["type"] == "segment" and not m["is_partial"]]
-    assert finals == [("final 1", 12.0, 14.0, 0), ("final 2", 40.5, 41.5, 1)]
+    # /v1/listen/speakers: each final has 2 voices, so it becomes 2 lines; the library voice gets its name once matched
+    assert finals == [("final", 12.0, 13.0, 0, "Speaker 1", None), ("1", 13.0, 14.0, 1, "Speaker 2", None),
+                      ("final", 40.5, 41.0, 2, "Speaker 1", None), ("2", 41.0, 41.5, 3, "Speaker 2", "Anna")]
     partials = [m for m in messages if m["type"] == "segment" and m["is_partial"]]
     assert partials and partials[0]["sequence_id"] == 0  # a partial shares the id of the final that replaces it
-    assert messages[-1] == {"type": "closed", "segments": 2}
+    assert messages[-1] == {"type": "closed", "segments": 4}
+    assert server.state.configures == ["fake-embedding"]  # the speaker library went to the service once
+
+
+def test_transcribe_keeps_speaker_labels_after_a_reconnect(client, server):
+    configure(client, server)
+    server.state.reconnect_after_bytes = 32000  # Reconnect after 1 s of audio on each connection
+    with client.websocket_connect("/transcribe", headers=AUTH) as ws:
+        messages = stream_chunks(ws, [(0.0, 1.0), (10.0, 1.0)])
+    labels = [m["speaker"] for m in messages if m["type"] == "segment" and not m["is_partial"]]
+    assert labels == ["Speaker 1", "Speaker 2", "Speaker 1", "Speaker 2"]  # session resumed: same numbers
+    queries = server.state.live_queries
+    assert len(queries) >= 2 and "session" not in queries[0] and queries[1]["session"] == "session-1"
+    assert server.state.configures == ["fake-embedding"]  # a resumed session keeps its library: no 2nd Configure
+
+
+def test_transcribe_gives_new_labels_when_the_session_is_lost(client, server):
+    configure(client, server)
+    server.state.reconnect_after_bytes = 32000
+    server.state.forget_sessions = True  # as after a model restart: the numbers start again
+    with client.websocket_connect("/transcribe", headers=AUTH) as ws:
+        messages = stream_chunks(ws, [(0.0, 1.0), (10.0, 1.0)])
+    labels = [m["speaker"] for m in messages if m["type"] == "segment" and not m["is_partial"]]
+    assert labels == ["Speaker 1", "Speaker 2", "Speaker 3", "Speaker 4"]  # never 2 people under 1 label
+    assert server.state.library_calls == 1  # fetched once, sent again to the new session
+    assert server.state.configures == ["fake-embedding", "fake-embedding"]
+
+
+def test_transcribe_without_a_library_keeps_numbers(client, server, monkeypatch):
+    configure(client, server)
+
+    async def no_library(cfg, timeout=0):
+        raise stt.SttError("transient")
+    monkeypatch.setattr(stt, "speaker_library", no_library)
+    with client.websocket_connect("/transcribe", headers=AUTH) as ws:
+        messages = stream_chunks(ws, [(0.0, 1.0), (10.0, 1.0)])
+    finals = [(m["speaker"], m["speaker_name"]) for m in messages if m["type"] == "segment" and not m["is_partial"]]
+    assert finals == [("Speaker 1", None), ("Speaker 2", None)] * 2
+    assert not [m for m in messages if m["type"] == "error"]  # names are optional: no error for the user
 
 
 def test_transcribe_with_a_wrong_key_reports_and_still_closes(client, server):

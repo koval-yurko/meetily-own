@@ -1,12 +1,13 @@
 """Meetings, transcripts, search and export. The JSON shapes are the ones of the former Rust api_* commands."""
 
+import json
 import sqlite3
 import uuid
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import PlainTextResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from . import speakers
 from .db import now, to_rfc3339, transaction
@@ -21,6 +22,8 @@ class Segment(BaseModel):
     audio_start_time: float | None = None
     audio_end_time: float | None = None
     duration: float | None = None
+    speaker: str | None = Field(None, max_length=100)  # live: "Speaker N" from /v1/listen/speakers
+    speaker_name: str | None = Field(None, max_length=100)  # live: the speaker library name of that voice
 
 
 class NewMeeting(BaseModel):
@@ -70,19 +73,26 @@ def list_meetings(db=Depends(get_db)):
 def create_meeting(body: NewMeeting, db=Depends(get_db)):
     meeting_id = f"meeting-{uuid.uuid4()}"
     created = now()
-    mic = speakers.load_mic_intervals(body.folder_path)  # live STT has no diarization: "Me" or "Others"
+    mic = speakers.load_mic_intervals(body.folder_path)
+    labels = [speakers.label(s.audio_start_time, s.audio_end_time, s.speaker, mic) for s in body.transcripts]
+    # The last library name of each label wins: the service matches a voice after 10 s of speech, and the name
+    # holds for the earlier lines of that voice too. A line labeled "Me" (microphone) keeps "Me".
+    names = {lab: s.speaker_name.strip() for s, lab in zip(body.transcripts, labels)
+             if lab and lab == s.speaker and s.speaker_name and s.speaker_name.strip()}
     with transaction(db):  # the meeting and all its segments, or nothing
         db.execute(
-            "INSERT INTO meetings (id, title, created_at, updated_at, folder_path, keep_title) VALUES (?, ?, ?, ?, ?, ?)",
-            (meeting_id, body.meeting_title, created, created, body.folder_path, body.keep_title),
+            "INSERT INTO meetings (id, title, created_at, updated_at, folder_path, keep_title, speaker_names)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (meeting_id, body.meeting_title, created, created, body.folder_path, body.keep_title,
+             json.dumps(names) if names else None),
         )
         db.executemany(
             "INSERT INTO transcripts (id, meeting_id, transcript, timestamp, audio_start_time, audio_end_time, duration, speaker)"
             " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 (f"transcript-{uuid.uuid4()}", meeting_id, s.text, s.timestamp, s.audio_start_time, s.audio_end_time, s.duration,
-                 speakers.label(s.audio_start_time, s.audio_end_time, None, mic))
-                for s in body.transcripts
+                 lab)
+                for s, lab in zip(body.transcripts, labels)
             ],
         )
     return {"status": "success", "message": "Transcript saved successfully", "meeting_id": meeting_id}

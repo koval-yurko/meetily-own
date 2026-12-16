@@ -39,7 +39,8 @@ def audio_seconds(data: bytes) -> float | None:
         return None
 
 
-VOICES = ("voice-a", "voice-b")  # the "voice vector" of each fake voice
+VOICES = ("voice-a", "voice-b")
+LIBRARY_ID = "11111111-1111-1111-1111-111111111111"  # the speaker library: 1 speaker, "Anna"  # the "voice vector" of each fake voice
 
 
 def make_app() -> FastAPI:
@@ -56,6 +57,10 @@ def make_app() -> FastAPI:
     s.interaction_calls = []  # (language codes, speaker_vectors, known labels, embedding_model, seconds)
     s.live_queries = []
     s.audio_bytes = 0  # audio received on all live connections
+    s.sessions = set()  # session ids of /v1/listen/speakers
+    s.forget_sessions = False  # True: the next connections are not resumed (as after a model restart)
+    s.configures = []  # embedding_model of each Configure message
+    s.library_calls = 0
 
     def authorized(headers) -> bool:
         return headers.get("authorization") == f"Bearer {GOOD_KEY}"
@@ -128,8 +133,29 @@ def make_app() -> FastAPI:
                 "steps": [{"type": "model_output", "content": [{"type": "text", "text": text, "annotations": words}]}],
                 "speakers": speakers, "setup": {"diarization": "fake-embedding"}}
 
+    @app.post("/modal/v1beta/speakers/known")
+    async def known(request: Request):
+        if request.headers.get("x-api-key") != GOOD_KEY:
+            return JSONResponse({"error": {"message": "invalid api key"}}, status_code=401)
+        s.library_calls += 1
+        return {"known_speakers": [{"id": LIBRARY_ID, "samples": [{"id": "s1", "embedding": "AAAA"}]}],
+                "embedding_model": "fake-embedding"}
+
+    @app.get("/modal/v1beta/speakers")
+    async def library(request: Request):
+        if request.headers.get("x-api-key") != GOOD_KEY:
+            return JSONResponse({"error": {"message": "invalid api key"}}, status_code=401)
+        return {"speakers": [{"id": LIBRARY_ID, "name": "Anna", "samples": []}]}
+
     @app.websocket("/modal/v1/listen")
     async def listen(ws: WebSocket):
+        await serve_listen(ws, speakers=False)
+
+    @app.websocket("/modal/v1/listen/speakers")
+    async def listen_speakers(ws: WebSocket):
+        await serve_listen(ws, speakers=True)
+
+    async def serve_listen(ws: WebSocket, speakers: bool):
         if not authorized(ws.headers):
             await ws.send_denial_response(Response(status_code=401))
             return
@@ -145,18 +171,32 @@ def make_app() -> FastAPI:
             s.warming_closes -= 1
             await ws.close(code=1013)
             return
-        await ws.send_text(json.dumps({"type": "Status", "state": "ready"}))
+        status = {"type": "Status", "state": "ready"}
+        configured = False
+        if speakers:  # 2 voices per final: word 1 is speaker 0, word 2 is speaker 1; numbers kept per session
+            asked = ws.query_params.get("session", "")
+            resumed = asked in s.sessions and not s.forget_sessions
+            sid = asked if resumed else f"session-{number}"
+            s.sessions.add(sid)
+            status |= {"session": sid, "resumed": resumed}
+            configured = resumed
+        await ws.send_text(json.dumps(status))
         received = 0  # bytes on this connection
         final_end = 0.0  # connection time of the end of the last final
         finals = 0
         partial_sent_at = 0
 
         def results(is_final: bool, start: float, end: float, text: str) -> str:
+            words = []
+            if speakers and is_final:
+                mid = (start + end) / 2
+                words = [{"word": w, "punctuated_word": w, "start": a, "end": b, "confidence": 1.0, "speaker": n}
+                         for w, a, b, n in zip(text.split(), (start, mid), (mid, end), (0, 1))]
             return json.dumps({
                 "type": "Results", "is_final": is_final, "speech_final": is_final, "from_finalize": is_final,
                 "start": start, "duration": end - start,
                 "channel": {"alternatives": [{"transcript": text, "confidence": 0.9, "language": "en",
-                                              "words": []}]},
+                                              "words": words}]},
             })
 
         async def final() -> None:
@@ -164,6 +204,9 @@ def make_app() -> FastAPI:
             end = received / BYTES_PER_SECOND
             if end > final_end:
                 finals += 1
+                if configured and finals == 2:  # the library voice is speaker 1, matched after some speech
+                    await ws.send_text(json.dumps({"type": "SpeakerMatch", "speaker": 1, "known": LIBRARY_ID,
+                                                   "similarity": 0.8}))
                 await ws.send_text(results(True, final_end, end, f"final {finals}"))
                 final_end = end
 
@@ -187,8 +230,12 @@ def make_app() -> FastAPI:
                         await ws.close(code=1000)
                         return
                     continue
-                kind = json.loads(msg["text"]).get("type")
-                if kind == "Finalize":
+                body = json.loads(msg["text"])
+                kind = body.get("type")
+                if kind == "Configure" and speakers:
+                    s.configures.append(body.get("embedding_model"))
+                    configured = True
+                elif kind == "Finalize":
                     await final()
                 elif kind == "CloseStream":
                     await final()
