@@ -1,12 +1,15 @@
 """A fake STT-B gateway for tests (model-interfaces.md section 8): GET /health, POST
-/v1/audio/transcriptions (verbose_json) and the /v1/listen WebSocket (Status, partial and final
-Results, Finalize, CloseStream, Metadata, Reconnect, close codes). Runs on a real port, so the
-adapters are tested at the production boundary.
+/v1/audio/transcriptions (verbose_json), POST /v1beta/interactions (word annotations and speaker
+vectors) and the /v1/listen WebSocket (Status, partial and final Results, Finalize, CloseStream,
+Metadata, Reconnect, close codes). Runs on a real port, so the adapters are tested at the
+production boundary.
 
 The text is fixed: each final is "final <n>" (n counts the finals of 1 connection); each batch
-file gives 1 segment per started 10 s of audio, "batch <i>".
+file gives 1 segment per started 10 s of audio, "batch <i>" (interactions: the 2 words "batch", "<i>").
+Batch audio is WAV or Ogg Opus.
 """
 
+import base64
 import io
 import json
 import socket
@@ -22,6 +25,24 @@ GOOD_KEY = "good-stt-key"
 BYTES_PER_SECOND = 32000
 
 
+def audio_seconds(data: bytes) -> float | None:
+    """The length of a WAV or Ogg Opus file; None when it does not decode."""
+    if data.startswith(b"OggS") and b"OpusHead" in data:
+        pre_skip = int.from_bytes(data[data.index(b"OpusHead") + 10:][:2], "little")
+        last = data.rindex(b"OggS")  # the granule position of the last page: 48 kHz samples
+        samples = int.from_bytes(data[last + 6:last + 14], "little", signed=True) - pre_skip
+        return round(samples / 48000, 1)  # without the few ms of encoder padding at the end
+    try:
+        with wave.open(io.BytesIO(data)) as w:
+            return w.getnframes() / w.getframerate()
+    except (wave.Error, EOFError):
+        return None
+
+
+VOICES = ("voice-a", "voice-b")
+LIBRARY_ID = "11111111-1111-1111-1111-111111111111"  # the speaker library: 1 speaker, "Anna"  # the "voice vector" of each fake voice
+
+
 def make_app() -> FastAPI:
     app = FastAPI()
     s = app.state
@@ -33,8 +54,13 @@ def make_app() -> FastAPI:
     s.reconnect_after_bytes = None  # send Reconnect after this much audio on a connection
     s.connections = 0
     s.batch_calls = []  # (language, diarize, seconds) of each batch call
+    s.interaction_calls = []  # (language codes, speaker_vectors, known labels, embedding_model, seconds)
     s.live_queries = []
     s.audio_bytes = 0  # audio received on all live connections
+    s.sessions = set()  # session ids of /v1/listen/speakers
+    s.forget_sessions = False  # True: the next connections are not resumed (as after a model restart)
+    s.configures = []  # embedding_model of each Configure message
+    s.library_calls = 0
 
     def authorized(headers) -> bool:
         return headers.get("authorization") == f"Bearer {GOOD_KEY}"
@@ -56,11 +82,8 @@ def make_app() -> FastAPI:
             s.cold_batch -= 1
             return JSONResponse({"error": {"message": "models loading"}}, status_code=503)
         form = await request.form()
-        data = await form["file"].read()
-        try:
-            with wave.open(io.BytesIO(data)) as w:
-                seconds = w.getnframes() / w.getframerate()
-        except (wave.Error, EOFError):
+        seconds = audio_seconds(await form["file"].read())
+        if seconds is None:
             return JSONResponse({"error": {"message": "audio does not decode", "code": "bad_audio"}}, status_code=400)
         s.batch_calls.append((form.get("language"), form.get("diarize"), seconds))
         segments = []
@@ -75,8 +98,64 @@ def make_app() -> FastAPI:
         return {"task": "transcribe", "language": form.get("language") or "en", "duration": seconds,
                 "text": "".join(x["text"] for x in segments), "segments": segments}
 
+    @app.post("/modal/v1beta/interactions")
+    async def interactions(request: Request):
+        """2 voices take turns every 10 s. Chunk n starts with voice n % 2, so a client that does not
+        send the speakers of the chunk before back as known_speakers gets swapped labels."""
+        if not authorized(request.headers):
+            return JSONResponse({"error": {"message": "invalid api key", "type": "auth"}}, status_code=401)
+        body = await request.json()
+        config = body["generation_config"]["transcription_config"]
+        seconds = audio_seconds(base64.b64decode(body["input"][0]["data"]))
+        if seconds is None:
+            return JSONResponse({"error": {"message": "audio does not decode", "code": "bad_audio"}}, status_code=400)
+        known = config.get("known_speakers") or []
+        s.interaction_calls.append((config.get("language_codes"), config.get("speaker_vectors"),
+                                    [k["label"] for k in known], config.get("embedding_model"), seconds))
+        first = (len(s.interaction_calls) - 1) % 2
+        speakers = [dict(k) for k in known]
+        label_of = {k["samples"][0]["embedding"]: k["label"] for k in known}
+        words, start, i = [], 0.0, 0
+        while start < seconds:
+            end = min(start + 10.0, seconds)
+            voice = VOICES[(first + i) % 2]
+            if voice not in label_of:
+                label_of[voice] = f"spk_{len(label_of) + 1}"
+                speakers.append({"label": label_of[voice], "id": f"id-{voice}",
+                                 "samples": [{"id": f"s-{voice}", "embedding": voice}]})
+            mid = (start + end) / 2
+            for text, a, b in (("batch", start, mid), (f"{i}", mid, end)):
+                words.append({"type": "word_info", "text": text, "speaker": label_of[voice],
+                              "start_offset": f"{a:.3f}s", "end_offset": f"{b:.3f}s"})
+            start, i = end, i + 1
+        text = " ".join(w["text"] for w in words)
+        return {"id": "fake", "status": "completed", "output_text": text, "audio_seconds": seconds,
+                "steps": [{"type": "model_output", "content": [{"type": "text", "text": text, "annotations": words}]}],
+                "speakers": speakers, "setup": {"diarization": "fake-embedding"}}
+
+    @app.post("/modal/v1beta/speakers/known")
+    async def known(request: Request):
+        if request.headers.get("x-api-key") != GOOD_KEY:
+            return JSONResponse({"error": {"message": "invalid api key"}}, status_code=401)
+        s.library_calls += 1
+        return {"known_speakers": [{"id": LIBRARY_ID, "samples": [{"id": "s1", "embedding": "AAAA"}]}],
+                "embedding_model": "fake-embedding"}
+
+    @app.get("/modal/v1beta/speakers")
+    async def library(request: Request):
+        if request.headers.get("x-api-key") != GOOD_KEY:
+            return JSONResponse({"error": {"message": "invalid api key"}}, status_code=401)
+        return {"speakers": [{"id": LIBRARY_ID, "name": "Anna", "samples": []}]}
+
     @app.websocket("/modal/v1/listen")
     async def listen(ws: WebSocket):
+        await serve_listen(ws, speakers=False)
+
+    @app.websocket("/modal/v1/listen/speakers")
+    async def listen_speakers(ws: WebSocket):
+        await serve_listen(ws, speakers=True)
+
+    async def serve_listen(ws: WebSocket, speakers: bool):
         if not authorized(ws.headers):
             await ws.send_denial_response(Response(status_code=401))
             return
@@ -92,18 +171,32 @@ def make_app() -> FastAPI:
             s.warming_closes -= 1
             await ws.close(code=1013)
             return
-        await ws.send_text(json.dumps({"type": "Status", "state": "ready"}))
+        status = {"type": "Status", "state": "ready"}
+        configured = False
+        if speakers:  # 2 voices per final: word 1 is speaker 0, word 2 is speaker 1; numbers kept per session
+            asked = ws.query_params.get("session", "")
+            resumed = asked in s.sessions and not s.forget_sessions
+            sid = asked if resumed else f"session-{number}"
+            s.sessions.add(sid)
+            status |= {"session": sid, "resumed": resumed}
+            configured = resumed
+        await ws.send_text(json.dumps(status))
         received = 0  # bytes on this connection
         final_end = 0.0  # connection time of the end of the last final
         finals = 0
         partial_sent_at = 0
 
         def results(is_final: bool, start: float, end: float, text: str) -> str:
+            words = []
+            if speakers and is_final:
+                mid = (start + end) / 2
+                words = [{"word": w, "punctuated_word": w, "start": a, "end": b, "confidence": 1.0, "speaker": n}
+                         for w, a, b, n in zip(text.split(), (start, mid), (mid, end), (0, 1))]
             return json.dumps({
                 "type": "Results", "is_final": is_final, "speech_final": is_final, "from_finalize": is_final,
                 "start": start, "duration": end - start,
                 "channel": {"alternatives": [{"transcript": text, "confidence": 0.9, "language": "en",
-                                              "words": []}]},
+                                              "words": words}]},
             })
 
         async def final() -> None:
@@ -111,6 +204,9 @@ def make_app() -> FastAPI:
             end = received / BYTES_PER_SECOND
             if end > final_end:
                 finals += 1
+                if configured and finals == 2:  # the library voice is speaker 1, matched after some speech
+                    await ws.send_text(json.dumps({"type": "SpeakerMatch", "speaker": 1, "known": LIBRARY_ID,
+                                                   "similarity": 0.8}))
                 await ws.send_text(results(True, final_end, end, f"final {finals}"))
                 final_end = end
 
@@ -134,8 +230,12 @@ def make_app() -> FastAPI:
                         await ws.close(code=1000)
                         return
                     continue
-                kind = json.loads(msg["text"]).get("type")
-                if kind == "Finalize":
+                body = json.loads(msg["text"])
+                kind = body.get("type")
+                if kind == "Configure" and speakers:
+                    s.configures.append(body.get("embedding_model"))
+                    configured = True
+                elif kind == "Finalize":
                     await final()
                 elif kind == "CloseStream":
                     await final()

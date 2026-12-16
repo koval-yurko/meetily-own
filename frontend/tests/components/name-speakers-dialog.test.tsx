@@ -104,3 +104,38 @@ test('no <datalist>: in the WKWebView its suggestion popup stays open as a stray
   }
   expect(offenders).toEqual([]);
 });
+
+test('speakers that share a saved name are one row; a name typed there goes to all of them', async () => {
+  const saved = speakers.speakers;
+  speakers.speakers = [
+    { label: 'Speaker 1', name: 'Anna', segments: 22, sample: null },
+    { label: 'Speaker 2', name: 'Speaker 2', segments: 18, sample: { start: 3, end: 7 } },
+    { label: 'Speaker 4', name: 'Anna', segments: 23, sample: { start: 9, end: 14 } },
+  ];
+  try {
+    await act(async () => {
+      renderer = create(<NameSpeakersDialog open onOpenChange={() => {}} meetingId="m1" onChanged={() => {}} />);
+    });
+    const names = renderer!.root.findAll(n => n.type === 'input').map(n => n.props['aria-label']);
+    expect(names).toEqual(['Name of Speaker 1, Speaker 4', 'Name of Speaker 2']);
+    expect(renderer!.root.findAll(n => n.type === 'p').map(nodeText)).toContain('45 lines');
+
+    const anna = input('Speaker 1, Speaker 4');
+    expect(anna.props.value).toBe('Anna');
+    await act(async () => anna.props.onChange({ target: { value: 'Anna K' } }));
+    await act(async () => { await button('Save').props.onClick(); });
+    expect(puts()).toEqual([{ 'Speaker 1': 'Anna K', 'Speaker 2': 'Speaker 2', 'Speaker 4': 'Anna K' }]);
+
+    // Speaker 1 has no sample: the row plays the sample of Speaker 4.
+    const play = renderer!.root.find(n => n.type === 'button' && n.props['aria-label'] === 'Play the sample of Speaker 1, Speaker 4');
+    await act(async () => { await play.props.onClick(); });
+    expect(calls.at(-1)!.path).toBe('/meetings/m1/speakers/clip?start=9&end=14');
+  } finally {
+    speakers.speakers = saved;
+  }
+});
+
+test('the app CSP lets the <audio> element play the blob: sample (else WebKit: "The operation is not supported")', async () => {
+  const conf = await Bun.file(new URL('../../src-tauri/tauri.conf.json', import.meta.url).pathname).json();
+  expect(conf.app.security.csp['media-src'].split(' ')).toContain('blob:');
+});

@@ -79,6 +79,8 @@ class SttResult:
     end_s: float
     confidence: float | None
     language: str | None
+    speaker: str | None = None       # section 2.3: "Speaker N", the same for 1 voice in the whole recording
+    speaker_name: str | None = None  # section 2.3: the speaker library name of that voice, once matched
 
 @dataclass
 class SttStreamConfig:
@@ -127,6 +129,27 @@ The adapter handles drops: on a close other than 1000, it opens a new connection
 
 Phase 4 implementation details: because 1 stream can span several connections, the stream (not the session) owns the time table, and `send_audio` takes the recording time of the chunk. Audio that got no final on a connection that closed (a drop, or audio sent after `Reconnect` arrived) is sent again first on the next connection; a `CloseStream` that went to a closing connection is sent again too. On stop, the adapter does not wait for a new connection, and it waits at most 15 s for the close (a connection that is still opening during a cold start is dropped); what is left is filled by re-transcription. The first dropped speech (gap) and a stop timeout are reported as errors, so the app shows "Transcription unavailable" and offers re-transcription after stop.
 
+
+### 2.3 Speakers: `GET /v1/listen/speakers` (WebSocket) and the speaker library
+
+The app records live meetings through `/v1/listen/speakers` (STT-B image `0.3.2` or later). It is the protocol of section 2.2, plus a speaker for each word (contract: `infra/api/live-listen.yaml` in the model repository):
+
+- Each word of a `Results` has `speaker`, an integer from 0 in order of first speech (up to 8 speakers). The adapter splits a final into 1 line per run of words of 1 speaker. Partials keep 1 line and no speaker (the app does not show partials).
+- `Status` has `session` and `resumed`. The adapter sends `session=<id>` on every new connection (after a drop or `Reconnect`), so the speaker numbers continue (`resumed: true`). When the service lost the session (`resumed: false`: 10 minutes passed or the model restarted), the numbers start again. The adapter then gives the new numbers new labels, so 2 people never share 1 label; the user joins them in Name Speakers.
+- The adapter maps the service numbers to "Speaker 1", "Speaker 2", ... in order of first speech in the recording.
+
+Names from the speaker library (the STT API of the same gateway; these routes take the key as `x-api-key`, not as `Authorization: Bearer`):
+
+1. At the first connection of a session, the adapter calls `POST {STT_BASE_URL}/v1beta/speakers/known` (body `{}`: all speakers with samples) and `GET {STT_BASE_URL}/v1beta/speakers` (id to name), once per recording.
+2. It sends `{"type": "Configure", "known_speakers": [...], "embedding_model": "..."}` right after `Status`. A resumed session keeps its library, so the adapter does not send it again.
+3. The service sends `{"type": "SpeakerMatch", "speaker": n, "known": "<id>" | null, "similarity": x}` when a speaker with 10 s or more of speech matches a library speaker, or loses the match. Later lines of that speaker carry the library name (`speaker_name`).
+4. When the library calls fail, the recording goes on: the speakers stay numbers, and only the log has the error kind.
+
+`known_speakers` holds voice vectors (biometric data). The adapter keeps it in memory for the recording only. It never saves or logs it.
+
+Saving (`POST /meetings`): each segment can carry `speaker` and `speaker_name`. A segment that is at least half in the microphone activity is still "Me". The last library name of each label goes to `meetings.speaker_names`, so it names the earlier lines of that voice too, and Name Speakers can change it.
+
+Known limit: Rust keeps its own copy of the live lines (`get_transcript_history`, `transcripts.json`) without speakers. The transcript after a page reload during a recording therefore has no live speakers for the lines before the reload.
 ---
 
 ## 3. Batch STT
@@ -136,6 +159,8 @@ Phase 4 implementation details: because 1 stream can span several connections, t
 ```python
 class BatchSTT(Protocol):
     async def transcribe_file(self, path: Path, cfg: SttBatchConfig) -> list["SttSegment"]: ...
+    # Section 3.3: 1 chunk of a recording over 2 hours with speakers; carry = known speakers of the chunk before
+    async def transcribe_chunk(self, path: Path, cfg: SttBatchConfig, carry: dict | None) -> tuple[list["SttSegment"], dict]: ...
 
 @dataclass
 class SttSegment:
@@ -160,7 +185,7 @@ POST {STT_BASE_URL}/v1/audio/transcriptions
 Authorization: Bearer <STT_STREAM_API_KEY>      # or: x-api-key: <key>
 Content-Type: multipart/form-data
 
-file=<audio>                      # required; any format ffmpeg reads; the sidecar sends 16 kHz mono WAV or FLAC
+file=<audio>                      # required; any format ffmpeg reads; the sidecar sends 16 kHz mono Ogg Opus (20 kbit/s)
 model=whisper-1                   # any value, not checked (1 model per service)
 language=<ISO 639-1>              # optional; leave out to detect; an unknown code gives 400
 response_format=verbose_json      # default json returns only text
@@ -174,16 +199,43 @@ Segments: a new segment starts at a pause of 0.8 s or more, at a sentence end af
 
 | Item | Value |
 | --- | --- |
-| File size | At most 25 MB (10 min of 16 kHz 16-bit mono WAV is 19.2 MB) |
-| Audio length | At most 30 minutes per request |
+| File size | At most 25 MB (2 h of 16 kHz mono Opus at 20 kbit/s is about 18 MB; 10 min of 16-bit WAV is already 19.2 MB) |
+| Audio length | At most 2 hours per request (STT-B image `0.2.5`; 30 minutes before) |
 | Concurrency | 1 request at a time per container; waits while a live session decodes |
-| Warm speed | About 20–40 s for 10 minutes of audio |
+| Warm speed | About 20–40 s for 10 minutes of audio; 40 minutes took 145 s (2026-12-15) |
 | Cold start | 2–4 minutes. Call `GET {STT_BASE_URL}/health` first (`200 {"status":"ok"}` warm; `503` loading, retry after 30 s). Containers scale to 0 after about 5 minutes idle |
 | Errors | `400` bad audio, language or size (`{"error":{"message","type","code","param"}}`); `401` bad key; `429` the GPU platform starts (retry after 30 s); `503` models still load (retry after 30 s) |
 
-Large files (import, re-transcription): the sidecar splits the audio with the shared `ffmpeg` into parts of 10 minutes or less, at silence when possible. It sends the parts in order and adds each part's start time to its segment times.
+Import and re-transcription (`transcription_jobs.py`): the sidecar converts the audio with the shared `ffmpeg` to 16 kHz mono Opus (20 kbit/s) in parts of 2 hours or less, cut at fixed 2-hour marks. A recording of up to 2 hours is 1 request, so the diarization hears all voices together and each person gets 1 label in the whole recording. The sidecar adds each part's start time to its segment times and numbers the gateway labels (`spk_1`, ...) as "Speaker 1", "Speaker 2", ... in order of appearance.
 
-Not used by the app: `/v1beta/interactions`, `/predict`, file storage, speaker library and scoring endpoints (`/v1beta/files`, `/v1beta/speakers`, `/v1beta/scores`). Named speakers from the library are a possible later feature.
+A recording over 2 hours with speakers on uses section 3.3, so the labels stay the same in all parts. Without speakers, the parts go to this route one by one.
+
+Measured on 2026-12-15 (synthetic 40-minute meeting, 5 voices): 1 request gave 5 labels and 99.3 % of the speech time on the right label. The old 10-minute parts gave 20 labels and 29.7 %.
+
+### 3.3 Chunks of a recording over 2 hours: `POST /v1beta/interactions`
+
+The OpenAI route has no option to keep speakers across requests. For a recording over 2 hours with speakers on, the sidecar sends the parts in order to this route (STT-B image `0.2.5` or later; STT-B README, "Long recordings in chunks"):
+
+```
+POST {STT_BASE_URL}/v1beta/interactions
+Authorization: Bearer <STT_STREAM_API_KEY>
+Content-Type: application/json
+
+{"input": [{"type": "audio", "data": "<base64 of the part, at most 20 MB>"}],
+ "generation_config": {"transcription_config": {
+   "mode": {"type": "verbatim", "diarization_mode": "speaker", "timestamp_granularities": ["word"]},
+   "language_codes": ["<ISO 639-1>"],          # left out to detect
+   "speaker_vectors": true,
+   "known_speakers": [...], "embedding_model": "..."}}}   # from the answer of the part before; left out for part 1
+```
+
+Answer: `steps[0].content[0].annotations[]` with 1 `word_info` per word (`text`, `speaker`, `start_offset`/`end_offset` such as `"12.340s"`), `speakers` (label, ID and voice vectors of each speaker) and `setup.diarization` (the embedding model). The next part sends `speakers` back unchanged as `known_speakers`, with `embedding_model` = `setup.diarization`, so `spk_1` is the same person in all parts. The sidecar joins the words to lines as the OpenAI route does: a new line at a speaker change, at a pause of 0.8 s or more, or before a line grows past 30 s.
+
+- The parts must go one after the other: each part needs the speakers of the part before.
+- Voice vectors are biometric data. The sidecar keeps them in memory for the job only. It does not save or log them.
+- Each part matches the voices again, so a wrong match is possible at each part. On the 40-minute test, 20-minute chunks gave 97.1 % against 98.7 % for 1 request on this route.
+
+Not used by the app: `/predict`, file storage, speaker library and scoring endpoints (`/v1beta/files`, `/v1beta/speakers`, `/v1beta/scores`). Named speakers from the library are a possible later feature.
 
 ---
 
@@ -262,7 +314,7 @@ Logs record the kind, the service name, the HTTP status or close code and the ti
 | Live: WebSocket upgrade (may include a cold start) | 300 s |
 | Live: no `Results` while speech is sent | 15 s, then `timeout` |
 | Live: `CloseStream` to close on stop | 10 s, then close and offer re-transcription |
-| Batch, each part (up to 10 minutes) | 180 s |
+| Batch, each request (up to 2 hours of audio) | 1800 s (the gateway deadline; 2 hours take about 7 minutes of GPU time, plus a cold start) |
 | LLM request | 120 s (non-streaming), 30 s without a delta (streaming) |
 | "Test connection" in Settings | 10 s, or 300 s for STT when the service is cold |
 
@@ -294,7 +346,7 @@ Each test reports `ok`, `warming` or an error kind from section 5.
 
 There are no local models, so tests and the [verify-meetily skill](../../.claude/skills/verify-meetily/SKILL.md) need stand-ins for the services:
 
-- `python-backend/tests/fakes/fake_stt_server.py`: a small server with `GET /health`, `POST /v1/audio/transcriptions` (section 3.2) and the `/v1/listen` WebSocket (section 2.2: `Status`, partial and final `Results`, `Finalize`, `CloseStream`, `Metadata`, `Reconnect`, close codes). It can simulate a cold start and a dropped connection. It returns fixed text for known synthetic audio (made with `say`).
+- `python-backend/tests/fakes/fake_stt_server.py`: a small server with `GET /health`, the `/v1/listen/speakers` WebSocket and the speaker library routes (section 2.3: 2 voices per final, sessions that resume or not, 1 library speaker "Anna"), `POST /v1/audio/transcriptions` (section 3.2, WAV or Ogg Opus), `POST /v1beta/interactions` (section 3.3: 2 voices that swap order in each chunk, so a test sees when the known speakers are not sent back) and the `/v1/listen` WebSocket (section 2.2: `Status`, partial and final `Results`, `Finalize`, `CloseStream`, `Metadata`, `Reconnect`, close codes). It can simulate a cold start and a dropped connection. It returns fixed text for known synthetic audio (made with `say`).
 - `python-backend/tests/fakes/fake_llm_server.py`: an OpenAI-compatible `/v1/models` and `/v1/chat/completions` that returns a fixed summary.
 - Contract tests run each adapter against the fakes.
 

@@ -1,12 +1,14 @@
 """STT interfaces (docs/architecture/model-interfaces.md sections 2 and 3) and their adapters for
-STT-B Whisper turbo: the live `/v1/listen` WebSocket (Deepgram-style) and the OpenAI-compatible
-batch `POST /v1/audio/transcriptions`. Both use 1 gateway URL and 1 API key (Bearer).
+STT-B Whisper turbo: the live `/v1/listen` WebSocket (Deepgram-style), the OpenAI-compatible
+batch `POST /v1/audio/transcriptions` and, for chunks of recordings over 2 hours with speakers,
+`POST /v1beta/interactions`. All use 1 gateway URL and 1 API key (Bearer).
 
 Errors are SttError with a kind from section 5. Logs carry the kind, the HTTP status or close code
 and the time, never audio, transcript text or keys.
 """
 
 import asyncio
+import base64
 import io
 import json
 import logging
@@ -35,7 +37,7 @@ HEALTH_TIMEOUT = 300.0  # the gateway deadline; a cold start takes 1-4 minutes
 UPGRADE_TIMEOUT = 300.0
 RESULTS_TIMEOUT = 15.0  # no Results while speech is sent
 CLOSE_TIMEOUT = 10.0  # CloseStream to close on stop
-BATCH_PART_TIMEOUT = 180.0
+BATCH_PART_TIMEOUT = 1800.0  # 2 h of audio take about 7 min of GPU time, plus a cold start
 TEST_TIMEOUT = 10.0
 
 # Section 5 retries.
@@ -44,6 +46,7 @@ LIVE_WARMING_DELAY = 5.0
 BATCH_WARMING_DELAY = 30.0
 RETRY_DELAYS = (1.0, 2.0, 4.0)
 KEEPALIVE_EVERY = 5.0
+LIBRARY_TIMEOUT = 30.0
 MAX_QUEUE_SECONDS = 60.0  # audio kept while the connection is down; older audio is a gap
 
 MESSAGES: dict[str, str] = {
@@ -81,6 +84,8 @@ class SttResult:
     end_s: float
     confidence: float | None
     language: str | None
+    speaker: str | None = None  # live with speakers: "Speaker N", the same for 1 voice in the whole recording
+    speaker_name: str | None = None  # the speaker library name of that voice, once the service matched it
 
 
 @dataclass
@@ -179,18 +184,37 @@ async def wake(cfg: SttConfig, wait: float = WARMING_WAIT, delay: float = BATCH_
 # --- live: /v1/listen --------------------------------------------------------------------------
 
 
-def listen_url(base_url: str, language: str | None) -> str:
-    """wss://<gateway>/<prefix>/v1/listen?... from the gateway base URL."""
+def listen_url(base_url: str, language: str | None, speakers: bool = False, session: str | None = None) -> str:
+    """wss://<gateway>/<prefix>/v1/listen?... (or /v1/listen/speakers) from the gateway base URL."""
     parts = urlsplit(base_url.rstrip("/"))
     scheme = "ws" if parts.scheme == "http" else "wss"
-    query = urlencode({
+    params = {
         "language": language or "multi",
         "interim_results": "true",
         "encoding": "linear16",
         "sample_rate": SAMPLE_RATE,
         "channels": 1,
-    })
-    return urlunsplit((scheme, parts.netloc, parts.path + "/v1/listen", query, ""))
+    }
+    if session:
+        params["session"] = session
+    path = "/v1/listen/speakers" if speakers else "/v1/listen"
+    return urlunsplit((scheme, parts.netloc, parts.path + path, urlencode(params), ""))
+
+
+async def speaker_library(cfg: SttConfig, timeout: float = LIBRARY_TIMEOUT) -> tuple[dict, dict[str, str]]:
+    """Section 2.3: the Configure message for /v1/listen/speakers and the names of the library speakers
+    (id -> name). The Configure holds voice vectors (biometric data): keep it in memory only, never log it."""
+    base = cfg.base_url.rstrip("/")
+    headers = {"x-api-key": cfg.api_key} if cfg.api_key else {}  # the library routes do not take Bearer
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        known = await client.post(base + "/v1beta/speakers/known", headers=headers, json={})
+        listed = await client.get(base + "/v1beta/speakers", headers=headers)
+    _raise_for(known, "library")
+    _raise_for(listed, "library")
+    body = known.json()
+    names = {s["id"]: s["name"] for s in listed.json().get("speakers", []) if s.get("id") and s.get("name")}
+    return ({"type": "Configure", "known_speakers": body.get("known_speakers", []),
+             "embedding_model": body.get("embedding_model")}, names)
 
 
 class TimeMap:
@@ -235,8 +259,15 @@ class ListenStream:
     `results()` yields SttResult in recording time, and SttError for each problem to report.
     """
 
-    def __init__(self, cfg: SttConfig, connect_timeout: float = UPGRADE_TIMEOUT, warming_wait: float = WARMING_WAIT):
+    def __init__(self, cfg: SttConfig, connect_timeout: float = UPGRADE_TIMEOUT, warming_wait: float = WARMING_WAIT,
+                 speakers: bool = False):
         self.cfg = cfg
+        self.speakers = speakers  # /v1/listen/speakers: a speaker per word, names from the speaker library
+        self._session_id: str | None = None  # sent again on a reconnect, so the speaker numbers continue
+        self._generation = 0  # +1 for each session the service did not resume: its numbers start again
+        self._labels: dict[tuple[int, int], str] = {}  # (generation, service number) -> "Speaker N"
+        self._names: dict[str, str] = {}  # "Speaker N" -> library name
+        self._library: tuple[dict, dict[str, str]] | None = None
         self.connect_timeout = connect_timeout
         self.warming_wait = warming_wait
         self._outbox: deque = deque()  # _Audio | "finalize" | "close"
@@ -325,7 +356,7 @@ class ListenStream:
                     break  # stop: nothing more to send on a new connection
                 try:
                     ws = await asyncio.wait_for(
-                        connect(listen_url(self.cfg.base_url, self.cfg.language),
+                        connect(listen_url(self.cfg.base_url, self.cfg.language, self.speakers, self._session_id),
                                 additional_headers=_headers(self.cfg.api_key), max_size=2**22,
                                 open_timeout=None, ping_interval=20, ping_timeout=20),
                         self.connect_timeout,
@@ -401,7 +432,7 @@ class ListenStream:
         caller connects again. Raises SttError for close codes the caller must handle."""
         times = TimeMap()
         ready = asyncio.Event()
-        state = {"awaiting": False, "sent_at": 0.0, "reconnect": False}
+        state = {"awaiting": False, "sent_at": 0.0, "reconnect": False, "resumed": False}
 
         async def reader() -> None:
             try:
@@ -419,7 +450,16 @@ class ListenStream:
                     continue
                 kind = msg.get("type")
                 if kind == "Status" and msg.get("state") == "ready":
+                    if self.speakers:
+                        state["resumed"] = bool(msg.get("resumed"))
+                        if not state["resumed"]:
+                            self._generation += 1
+                        self._session_id = msg.get("session") or None
                     ready.set()
+                elif kind == "SpeakerMatch" and self.speakers:
+                    self._match(msg)
+                elif kind == "Error":
+                    log.warning("STT live: the service reported an error (speaker library)")
                 elif kind == "Results":
                     state["awaiting"] = False
                     alt = (msg.get("channel", {}).get("alternatives") or [{}])[0]
@@ -428,7 +468,12 @@ class ListenStream:
                     end = start + float(msg.get("duration", 0.0))
                     if msg.get("is_final"):
                         self._unconfirmed = [(e, a) for e, a in self._unconfirmed if e > end + 0.01]
-                    if text:
+                    runs = self._speaker_runs(alt.get("words") or []) if self.speakers and msg.get("is_final") else []
+                    for run_text, a, b, speaker in runs:
+                        self._results.put_nowait(SttResult(
+                            run_text, True, times.to_recording(a), times.to_recording(b, end=True),
+                            alt.get("confidence"), alt.get("language"), speaker, self._names.get(speaker)))
+                    if text and not runs:
                         self._results.put_nowait(SttResult(
                             text=text,
                             is_final=bool(msg.get("is_final")),
@@ -450,6 +495,8 @@ class ListenStream:
                 if reader_task.done():
                     raise self._close_error(ws)
                 raise SttError("timeout")
+            if self.speakers and not state["resumed"]:
+                await self._configure(ws)  # a resumed session keeps its library
             last_sent = time.monotonic()
             while True:
                 if reader_task.done():
@@ -504,6 +551,49 @@ class ListenStream:
         finally:
             reader_task.cancel()
 
+    # -- speakers (/v1/listen/speakers) --
+
+    def _label(self, number: int) -> str:
+        """The service numbers speakers from 0 per session; a label stays the same for the whole recording."""
+        return self._labels.setdefault((self._generation, number), f"Speaker {len(self._labels) + 1}")
+
+    def _speaker_runs(self, words: list[dict]) -> list[tuple[str, float, float, str | None]]:
+        """A final split into lines of 1 speaker each: (text, start, end, label) in connection time."""
+        runs: list[list] = []
+        for w in words:
+            text = (w.get("punctuated_word") or w.get("word") or "").strip()
+            if not text:
+                continue
+            n = w.get("speaker")
+            label = self._label(int(n)) if isinstance(n, int) else None
+            if runs and runs[-1][3] == label:
+                runs[-1][0] += " " + text
+                runs[-1][2] = float(w.get("end", runs[-1][2]))
+            else:
+                runs.append([text, float(w.get("start", 0.0)), float(w.get("end", 0.0)), label])
+        return [tuple(r) for r in runs]
+
+    def _match(self, msg: dict) -> None:
+        """SpeakerMatch: a speaker number matched (or lost) a library speaker."""
+        if not isinstance(msg.get("speaker"), int):
+            return
+        label = self._label(msg["speaker"])
+        name = self._library[1].get(msg.get("known") or "") if self._library else None
+        if name:
+            self._names[label] = name
+        else:
+            self._names.pop(label, None)
+
+    async def _configure(self, ws: ClientConnection) -> None:
+        """Sends the speaker library once per new session. Without it the speakers stay numbers."""
+        try:
+            if self._library is None:
+                self._library = await speaker_library(self.cfg)
+            if self._library[0]["known_speakers"]:
+                await ws.send(json.dumps(self._library[0]))
+        except (SttError, httpx.HTTPError, ValueError, KeyError) as e:
+            log.warning("STT live: no speaker library (%s); the speakers stay numbers", getattr(e, "kind", type(e).__name__))
+
     @staticmethod
     def _close_error(ws: ClientConnection) -> SttError:
         code = ws.close_code
@@ -521,23 +611,16 @@ class ListenStream:
 
 
 class BatchSTT:
-    """Section 3: OpenAI-compatible transcriptions through the gateway, 1 file (≤ 30 min, ≤ 25 MB) per call."""
+    """Section 3: transcriptions through the gateway, 1 file (≤ 2 h, ≤ 25 MB) per call."""
 
     def __init__(self, warming_wait: float = WARMING_WAIT, warming_delay: float = BATCH_WARMING_DELAY,
                  retry_delays: tuple[float, ...] = RETRY_DELAYS):
         self.warming_wait, self.warming_delay, self.retry_delays = warming_wait, warming_delay, retry_delays
 
-    async def _post(self, data: bytes, filename: str, cfg: SttConfig, timeout: float) -> dict:
-        form = {"model": "whisper-1", "response_format": "verbose_json", "timestamp_granularities[]": "segment",
-                "diarize": "true" if cfg.diarize else "false"}
-        if cfg.language:
-            form["language"] = cfg.language
+    async def _post(self, path: str, cfg: SttConfig, timeout: float, **request) -> dict:
         try:
             async with httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=10.0)) as client:
-                response = await client.post(
-                    cfg.base_url.rstrip("/") + "/v1/audio/transcriptions",
-                    headers=_headers(cfg.api_key), data=form, files={"file": (filename, data)},
-                )
+                response = await client.post(cfg.base_url.rstrip("/") + path, headers=_headers(cfg.api_key), **request)
         except httpx.TimeoutException:
             log.warning("STT batch: timeout")
             raise SttError("timeout") from None
@@ -550,13 +633,12 @@ class BatchSTT:
         except ValueError:
             raise SttError("transient", "The transcription service sent an answer that is not JSON.") from None
 
-    async def transcribe_bytes(self, data: bytes, filename: str, cfg: SttConfig, timeout: float = BATCH_PART_TIMEOUT) -> list[SttSegment]:
+    async def _post_retrying(self, path: str, cfg: SttConfig, timeout: float, **request) -> dict:
         """With the section 5 retries: warming every 30 s up to 5 min; transient/timeout 1, 2, 4 s."""
         started, retry = time.monotonic(), 0
         while True:
             try:
-                body = await self._post(data, filename, cfg, timeout)
-                break
+                return await self._post(path, cfg, timeout, **request)
             except SttError as e:
                 if e.kind == "warming" and time.monotonic() - started + self.warming_delay <= self.warming_wait:
                     await asyncio.sleep(self.warming_delay)
@@ -565,6 +647,14 @@ class BatchSTT:
                     retry += 1
                 else:
                     raise
+
+    async def transcribe_bytes(self, data: bytes, filename: str, cfg: SttConfig, timeout: float = BATCH_PART_TIMEOUT) -> list[SttSegment]:
+        form = {"model": "whisper-1", "response_format": "verbose_json", "timestamp_granularities[]": "segment",
+                "diarize": "true" if cfg.diarize else "false"}
+        if cfg.language:
+            form["language"] = cfg.language
+        body = await self._post_retrying("/v1/audio/transcriptions", cfg, timeout, data=form,
+                                         files={"file": (filename, data)})
         segments = []
         for s in body.get("segments") or []:
             text = (s.get("text") or "").strip()
@@ -574,8 +664,45 @@ class BatchSTT:
             segments.append(SttSegment(body["text"].strip(), 0.0, float(body.get("duration") or 0.0)))
         return segments
 
+    async def transcribe_chunk(self, path: Path, cfg: SttConfig, carry: dict | None) -> tuple[list[SttSegment], dict]:
+        """Section 3.3: 1 chunk of a recording over 2 hours, with speakers. `carry` is the answer of the
+        chunk before (its speakers as known_speakers), so a voice keeps its label in all chunks.
+        Returns the segments and the carry for the next chunk. The carry holds voice vectors
+        (biometric data): keep it in memory for this job only."""
+        config = {"mode": {"type": "verbatim", "diarization_mode": "speaker", "timestamp_granularities": ["word"]},
+                  "speaker_vectors": True, **(carry or {})}
+        if cfg.language:
+            config["language_codes"] = [cfg.language]
+        body = await self._post_retrying("/v1beta/interactions", cfg, BATCH_PART_TIMEOUT, json={
+            "input": [{"type": "audio", "data": base64.b64encode(path.read_bytes()).decode()}],
+            "generation_config": {"transcription_config": config}})
+        try:
+            words = [(w["text"].strip(), float(w["start_offset"].rstrip("s")), float(w["end_offset"].rstrip("s")),
+                      w.get("speaker"))
+                     for w in body["steps"][0]["content"][0].get("annotations", []) if w.get("type") == "word_info"]
+            carry = {"known_speakers": body["speakers"], "embedding_model": body["setup"]["diarization"]}
+        except (KeyError, IndexError, TypeError, ValueError, AttributeError):
+            raise SttError("transient", "The transcription service sent an answer in an unknown format.") from None
+        return words_to_segments(words), carry
+
     async def transcribe_file(self, path: Path, cfg: SttConfig) -> list[SttSegment]:
         return await self.transcribe_bytes(path.read_bytes(), path.name, cfg)
+
+
+def words_to_segments(words: list[tuple[str, float, float, str | None]], pause: float = 0.8,
+                      longest: float = 30.0) -> list[SttSegment]:
+    """Words (text, start, end, speaker) to lines, as the OpenAI route of the gateway makes them:
+    a new line at a speaker change, at a pause of `pause` s or more, or before it grows past `longest` s."""
+    segments: list[SttSegment] = []
+    for text, start, end, speaker in words:
+        if not text:
+            continue
+        last = segments[-1] if segments else None
+        if last and last.speaker == speaker and start - last.end_s < pause and end - last.start_s <= longest:
+            last.text, last.end_s = f"{last.text} {text}", end
+        else:
+            segments.append(SttSegment(text, start, end, None, speaker))
+    return segments
 
 
 # --- "Test connection" (section 7) -------------------------------------------------------------

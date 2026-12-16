@@ -1,8 +1,9 @@
 """Audio import and re-transcription through the batch STT (model-interfaces.md section 3).
 
-The shared ffmpeg (--ffmpeg-path) converts the file to 16 kHz mono WAV parts of 10 minutes or
-less; each part goes to POST /v1/audio/transcriptions and its segment times get the part's start
-time. The job writes the meeting and its transcripts (this process owns the tables, refactor-plan
+The shared ffmpeg (--ffmpeg-path) converts the file to 16 kHz mono Opus parts of 2 hours or less.
+A part goes to POST /v1/audio/transcriptions (section 3.2), or, for a recording over 2 hours with
+speakers, to POST /v1beta/interactions with the speakers of the part before (section 3.3). Segment
+times get the part's start time. The job writes the meeting and its transcripts (this process owns the tables, refactor-plan
 rule 4), then transcripts.json and metadata.json in the meeting folder.
 
 1 job at a time (the service decodes 1 file at a time). Progress: Server-Sent Events.
@@ -16,7 +17,6 @@ import logging
 import shutil
 import tempfile
 import uuid
-import wave
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -34,7 +34,8 @@ from .stt_settings import _language, load_config
 log = logging.getLogger(__name__)
 router = APIRouter()
 
-PART_SECONDS = 600  # section 3.2: at most 10 minutes per request (19.2 MB of 16 kHz 16-bit WAV)
+PART_SECONDS = 7200  # section 3.2: at most 2 hours per request; 1 request hears all voices together
+OPUS_BITRATE = "20k"  # 2 h are about 18 MB: under the 25 MB upload limit and the 20 MB limit of a chunk
 AUDIO_EXTENSIONS = ("mp4", "m4a", "wav", "mp3", "flac", "ogg", "aac", "mkv", "webm", "wma")  # audio/constants.rs
 AUDIO_NAMES = ("audio.mp4", "audio.m4a", "audio.wav", "audio.mp3", "audio.flac", "audio.ogg", "recording.mp4",
                "audio.mkv", "audio.webm", "audio.wma")
@@ -91,28 +92,28 @@ def ffmpeg_binary(request_app) -> str:
     return found
 
 
-async def split_to_wav_parts(ffmpeg: str, source: Path, workdir: Path) -> list[tuple[Path, float, float]]:
-    """(part, start s, duration s) of 16 kHz mono 16-bit WAV parts of PART_SECONDS or less.
+async def split_to_parts(ffmpeg: str, source: Path, workdir: Path) -> list[tuple[Path, float, float]]:
+    """(part, start s, duration s) of 16 kHz mono Opus parts of PART_SECONDS or less.
 
-    shortcut: the parts are cut at fixed 10-minute marks, not at silence, so a word on a mark can
+    shortcut: the parts are cut at fixed 2-hour marks, not at silence, so a word on a mark can
     be split; cut at silence if users report broken words there."""
     proc = await asyncio.create_subprocess_exec(
         ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", str(source), "-vn", "-ac", "1",
-        "-ar", "16000", "-c:a", "pcm_s16le", "-f", "segment", "-segment_time", str(PART_SECONDS),
-        str(workdir / "part%04d.wav"),
+        "-ar", "16000", "-c:a", "libopus", "-b:a", OPUS_BITRATE, "-f", "segment", "-segment_time", str(PART_SECONDS),
+        "-reset_timestamps", "1", "-segment_list", str(workdir / "parts.csv"), "-segment_list_type", "csv",
+        str(workdir / "part%04d.ogg"),
         stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
     )
     _, stderr = await proc.communicate()
     if proc.returncode != 0:
         log.warning("ffmpeg failed with code %s", proc.returncode)  # stderr may name the file: not logged
         raise JobError("The audio file could not be decoded. " + stderr.decode(errors="replace").strip()[-200:])
-    parts, start = [], 0.0
-    for path in sorted(workdir.glob("part*.wav")):
-        with wave.open(str(path)) as w:
-            duration = w.getnframes() / w.getframerate()
-        parts.append((path, start, duration))
-        start += duration
-    if not parts or start <= 0:
+    parts = []
+    list_file = workdir / "parts.csv"
+    for line in (list_file.read_text().splitlines() if list_file.exists() else []):
+        name, start, end = line.rsplit(",", 2)  # ffmpeg writes the start and end time of each part
+        parts.append((workdir / name, float(start), float(end) - float(start)))
+    if not parts or parts[-1][1] + parts[-1][2] <= 0:
         raise JobError("The audio file has no audio.")
     return parts
 
@@ -144,17 +145,21 @@ async def transcribe_audio(job: Job, ffmpeg: str, source: Path, cfg, batch: Batc
     """Progress from `start` to `end` percent; returns the segments in file time and the duration."""
     job.progress("decoding", start, "Converting the audio file...")
     with tempfile.TemporaryDirectory(prefix="meetily-stt-") as tmp:
-        parts = await split_to_wav_parts(ffmpeg, source, Path(tmp))
+        parts = await split_to_parts(ffmpeg, source, Path(tmp))
         duration = parts[-1][1] + parts[-1][2]
         segments: list[SttSegment] = []
-        numbers: dict[tuple[int, str], str] = {}
+        numbers: dict[str, str] = {}  # gateway label (spk_1) -> "Speaker N", the same in all parts
+        carry = None
         for i, (path, offset, _) in enumerate(parts):
             percent = start + 5 + (end - start - 5) * i // len(parts)
-            job.progress("transcribing", percent, f"Transcribing part {i + 1} of {len(parts)}...")
-            for s in await batch.transcribe_file(path, cfg):
-                # shortcut: each part has its own diarization, so a person gets a new number in every 10-minute
-                # part; the user joins them by giving the same name. Match voices across parts if that is too noisy.
-                speaker = numbers.setdefault((i, s.speaker), f"Speaker {len(numbers) + 1}") if s.speaker else None
+            job.progress("transcribing", percent, f"Transcribing part {i + 1} of {len(parts)}..."
+                         if len(parts) > 1 else "Transcribing...")
+            if len(parts) > 1 and cfg.diarize:  # over 2 hours: the chunks carry the voices of the chunks before
+                found, carry = await batch.transcribe_chunk(path, cfg, carry)
+            else:
+                found = await batch.transcribe_file(path, cfg)
+            for s in found:
+                speaker = numbers.setdefault(s.speaker, f"Speaker {len(numbers) + 1}") if s.speaker else None
                 segments.append(SttSegment(s.text, s.start_s + offset, s.end_s + offset, s.confidence, speaker))
     log.info("Batch transcription: %d parts, %.0f s, %d segments", len(parts), duration, len(segments))
     return segments, duration

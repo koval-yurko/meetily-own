@@ -8,6 +8,7 @@ import { useRecordingState } from '@/contexts/RecordingStateContext';
 import { usePermissionCheck } from '@/hooks/usePermissionCheck';
 import { ModalType } from '@/hooks/useModalState';
 import { useMemo } from 'react';
+import { liveSpeakerNames } from '@/lib/live-speakers';
 
 /**
  * TranscriptPanel Component
@@ -34,16 +35,17 @@ export function TranscriptPanel({
   const { checkPermissions, isChecking, hasSystemAudio, hasMicrophone } = usePermissionCheck();
 
   // Convert transcripts to segments for virtualized view
-  const segments = useMemo(() =>
-    transcripts.map(t => ({
+  const segments = useMemo(() => {
+    const speakers = liveSpeakerNames(transcripts);
+    return transcripts.map((t, i) => ({
       id: t.id,
       timestamp: t.audio_start_time ?? 0,
       endTime: t.audio_end_time,
       text: t.text,
       confidence: t.confidence,
-    })),
-    [transcripts]
-  );
+      speaker: speakers[i],
+    }));
+  }, [transcripts]);
 
   return (
     <div ref={transcriptContainerRef} className="w-full border-r border-gray-200 bg-white flex flex-col overflow-y-auto">

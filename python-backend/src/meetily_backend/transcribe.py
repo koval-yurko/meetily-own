@@ -3,7 +3,7 @@ the sidecar streams it to the live STT and sends the segments back in recording 
 
 Rust -> sidecar: {"type":"start",...}; per chunk {"type":"chunk","seq","audio_start_time",
 "audio_end_time","speech_end"} then 1 binary frame (f32 LE, 16 kHz mono); {"type":"end"}.
-Sidecar -> Rust: {"type":"segment",...}, {"type":"error","kind","message"}, {"type":"closed","segments"}.
+Sidecar -> Rust: {"type":"segment",...,"speaker","speaker_name"}, {"type":"error","kind","message"}, {"type":"closed","segments"}.
 
 A failure of the STT service never ends the recording: the sidecar reports it and keeps reading
 the chunks, so Rust can finish the stop in the normal way.
@@ -67,6 +67,7 @@ async def transcribe(ws: WebSocket):
             await ws.send_json({
                 "type": "segment", "text": item.text, "is_partial": not item.is_final, "confidence": item.confidence,
                 "audio_start_time": item.start_s, "audio_end_time": item.end_s, "sequence_id": count["seq"],
+                "speaker": item.speaker, "speaker_name": item.speaker_name,
             })
             if item.is_final:  # a final replaces the partials with the same sequence_id
                 count["finals"] += 1
@@ -85,7 +86,7 @@ async def transcribe(ws: WebSocket):
         else:
             log.info("Live transcription started")
             waker = asyncio.create_task(_wake(cfg))  # starts a cold GPU container (1-4 minutes)
-            stream = await ListenStream(cfg).open()
+            stream = await ListenStream(cfg, speakers=True).open()  # a speaker per line, names from the library
             pump = asyncio.create_task(send_results(stream))
 
         header: dict | None = None

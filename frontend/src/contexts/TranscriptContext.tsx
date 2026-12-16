@@ -315,6 +315,8 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
             audio_start_time: update.audio_start_time,
             audio_end_time: update.audio_end_time,
             duration: update.duration,
+            speaker: update.speaker ?? undefined,
+            speaker_name: update.speaker_name ?? undefined,
           };
 
           // Add to buffer
@@ -424,6 +426,8 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
       audio_start_time: update.audio_start_time,
       audio_end_time: update.audio_end_time,
       duration: update.duration,
+      speaker: update.speaker ?? undefined,
+      speaker_name: update.speaker_name ?? undefined,
     };
 
     setTranscripts(prev => {

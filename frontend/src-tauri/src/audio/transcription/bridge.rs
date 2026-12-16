@@ -44,6 +44,8 @@ pub struct TranscriptUpdate {
     pub audio_start_time: f64, // Seconds from recording start (e.g., 125.3)
     pub audio_end_time: f64,   // Seconds from recording start (e.g., 128.6)
     pub duration: f64,         // Segment duration in seconds (e.g., 3.3)
+    pub speaker: Option<String>,      // "Speaker N" from the live speaker route, or None
+    pub speaker_name: Option<String>, // the speaker library name of that voice, or None
 }
 
 /// A message from the sidecar (model-interfaces section 1).
@@ -56,6 +58,10 @@ enum SidecarMessage {
         confidence: Option<f32>,
         audio_start_time: f64,
         audio_end_time: f64,
+        #[serde(default)]
+        speaker: Option<String>,
+        #[serde(default)]
+        speaker_name: Option<String>,
     },
     Error {
         kind: String,
@@ -68,7 +74,14 @@ enum SidecarMessage {
 
 /// The event for a final segment. Partials are not forwarded: the recording screen keeps 1 entry
 /// per sequence_id and ignores later updates of it, so only the final text may reach it.
-fn final_update(text: &str, confidence: Option<f32>, start: f64, end: f64) -> TranscriptUpdate {
+fn final_update(
+    text: &str,
+    confidence: Option<f32>,
+    start: f64,
+    end: f64,
+    speaker: Option<String>,
+    speaker_name: Option<String>,
+) -> TranscriptUpdate {
     TranscriptUpdate {
         text: text.trim().to_string(),
         timestamp: format_current_timestamp(),
@@ -80,6 +93,8 @@ fn final_update(text: &str, confidence: Option<f32>, start: f64, end: f64) -> Tr
         audio_start_time: start,
         audio_end_time: end,
         duration: (end - start).max(0.0),
+        speaker,
+        speaker_name,
     }
 }
 
@@ -180,14 +195,16 @@ pub fn start_transcription_task<R: Runtime>(
                 let Message::Text(text) = message else { continue };
                 match serde_json::from_str::<SidecarMessage>(text.as_str()) {
                     Ok(SidecarMessage::Segment { is_partial: true, .. }) => {}
-                    Ok(SidecarMessage::Segment { text, confidence, audio_start_time, audio_end_time, .. }) => {
+                    Ok(SidecarMessage::Segment {
+                        text, confidence, audio_start_time, audio_end_time, speaker, speaker_name, ..
+                    }) => {
                         if text.trim().is_empty() {
                             continue;
                         }
                         if !SPEECH_DETECTED_EMITTED.swap(true, Ordering::SeqCst) {
                             let _ = reader_app.emit("speech-detected", serde_json::json!({ "message": "Speech activity detected" }));
                         }
-                        let update = final_update(&text, confidence, audio_start_time, audio_end_time);
+                        let update = final_update(&text, confidence, audio_start_time, audio_end_time, speaker, speaker_name);
                         if reader_app.emit("transcript-update", &update).is_ok() {
                             emitted += 1;
                         }
@@ -277,7 +294,9 @@ mod tests {
     #[test]
     fn sidecar_messages_parse() {
         let seg: SidecarMessage = serde_json::from_str(r#"{"type":"segment","text":"hi","is_partial":false,"confidence":null,"audio_start_time":1.0,"audio_end_time":2.5,"sequence_id":0}"#).unwrap();
-        assert_eq!(seg, SidecarMessage::Segment { text: "hi".into(), is_partial: false, confidence: None, audio_start_time: 1.0, audio_end_time: 2.5 });
+        assert_eq!(seg, SidecarMessage::Segment { text: "hi".into(), is_partial: false, confidence: None, audio_start_time: 1.0, audio_end_time: 2.5, speaker: None, speaker_name: None });
+        let named: SidecarMessage = serde_json::from_str(r#"{"type":"segment","text":"hi","is_partial":false,"confidence":null,"audio_start_time":1.0,"audio_end_time":2.5,"sequence_id":0,"speaker":"Speaker 2","speaker_name":"Anna"}"#).unwrap();
+        assert!(matches!(named, SidecarMessage::Segment { speaker: Some(ref s), speaker_name: Some(ref n), .. } if s == "Speaker 2" && n == "Anna"));
         let err: SidecarMessage = serde_json::from_str(r#"{"type":"error","kind":"auth","message":"m"}"#).unwrap();
         assert_eq!(err, SidecarMessage::Error { kind: "auth".into(), message: "m".into() });
         let closed: SidecarMessage = serde_json::from_str(r#"{"type":"closed","segments":4}"#).unwrap();
@@ -285,11 +304,12 @@ mod tests {
     }
 
     #[test]
-    fn final_update_has_the_ten_fields_of_the_event() {
-        let u = final_update(" hello ", None, 10.0, 12.5);
+    fn final_update_has_the_twelve_fields_of_the_event() {
+        let u = final_update(" hello ", None, 10.0, 12.5, Some("Speaker 1".into()), None);
         assert_eq!((u.text.as_str(), u.is_partial, u.confidence, u.duration), ("hello", false, 0.85, 2.5));
         assert_eq!((u.audio_start_time, u.audio_end_time, u.chunk_start_time), (10.0, 12.5, 10.0));
         let v = serde_json::to_value(&u).unwrap();
-        assert_eq!(v.as_object().unwrap().len(), 10);
+        assert_eq!(v.as_object().unwrap().len(), 12);
+        assert_eq!((v["speaker"].as_str(), v["speaker_name"].is_null()), (Some("Speaker 1"), true));
     }
 }
