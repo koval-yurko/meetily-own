@@ -12,7 +12,7 @@ from fakes.fake_stt_server import GOOD_KEY, FakeSttServer
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from meetily_backend import keychain, stt, transcription_jobs
+from meetily_backend import keychain, stt, stt_settings, transcription_jobs
 from meetily_backend.app import create_app
 from meetily_backend.db import DB_NAME
 
@@ -78,7 +78,10 @@ def job_events(c, job_id):
 def test_stt_settings_keep_the_key_in_the_keychain(client, server, memory_keyring):
     s = client.get("/settings/stt").json()
     assert (s["hasApiKey"], s["language"], s["source"]) == (False, "auto", "settings")
-    assert s["baseUrl"].startswith("https://stt-b-whisper-turbo")  # the gateway of the spec by default
+    assert s["baseUrl"] == "https://stt-b.kovalchuk.win"  # the default gateway
+    # a stored copy of the earlier default moves to the new default
+    assert client.put("/settings/stt", json={"baseUrl": stt_settings.OLD_DEFAULT_BASE_URL}).status_code == 200
+    assert client.get("/settings/stt").json()["baseUrl"] == stt_settings.DEFAULT_BASE_URL
     configure(client, server, language="uk")
     assert client.get("/settings/stt").json() == {"baseUrl": server.url, "hasApiKey": True, "language": "uk",
                                                   "diarize": False, "source": "settings"}

@@ -818,7 +818,7 @@ async fn stop_recording_for_session<R: Runtime>(
         }
 
         // The transcription service is fixed (Phase 4): STT-B Whisper turbo through the sidecar.
-        let (transcription_provider, transcription_model) = ("stt-b".to_string(), "whisper-large-v3-turbo".to_string());
+        let (transcription_provider, transcription_model) = ("stt-b".to_string(), "whisper-turbo-diar".to_string());
 
         // Get summary model info from API
         let summary_config = crate::backend_sidecar::get_json(&app, &["settings", "model"])

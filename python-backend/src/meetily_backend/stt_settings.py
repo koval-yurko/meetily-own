@@ -24,9 +24,11 @@ log = logging.getLogger(__name__)
 router = APIRouter()
 
 PROVIDER = "stt-b"
-MODEL = "whisper-large-v3-turbo"
+MODEL = "whisper-turbo-diar"  # the `model` the service gives in /v1beta/interactions answers
 # The STT-B gateway from the service spec (also in .env.example); the user can change it.
-DEFAULT_BASE_URL = "https://stt-b-whisper-turbo-fastapi-727725416031.europe-west1.gateway.dev/modal"
+DEFAULT_BASE_URL = "https://stt-b.kovalchuk.win"
+# The earlier default: a stored copy of it moves to DEFAULT_BASE_URL.
+OLD_DEFAULT_BASE_URL = "https://stt-b-whisper-turbo-fastapi-727725416031.europe-west1.gateway.dev/modal"
 
 
 @dataclass
@@ -62,7 +64,8 @@ def load_config(db: sqlite3.Connection) -> SttSettings:
     stored = _stored(db)
     env = {k: _env(k) for k in ("STT_BASE_URL", "STT_STREAM_API_KEY", "STT_LANGUAGE", "STT_DIARIZE")}
     settings = SttSettings(
-        base_url=env["STT_BASE_URL"] or stored.get("baseUrl") or DEFAULT_BASE_URL,
+        base_url=env["STT_BASE_URL"] or (stored.get("baseUrl") if stored.get("baseUrl") != OLD_DEFAULT_BASE_URL else None)
+        or DEFAULT_BASE_URL,
         api_key=env["STT_STREAM_API_KEY"] or keychain.get(keychain.STT_ACCOUNT),
         language=_language(env["STT_LANGUAGE"] or stored.get("language")),
         diarize=(env["STT_DIARIZE"] or str(stored.get("diarize", False))).lower() == "true",

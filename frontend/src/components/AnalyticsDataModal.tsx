@@ -125,7 +125,7 @@ export default function AnalyticsDataModal({ isOpen, onClose, onConfirmDisable }
   "event": "meeting_ended",
   "app_version": "0.4.1",
   "transcription_provider": "stt-b",
-  "transcription_model": "whisper-large-v3-turbo",
+  "transcription_model": "whisper-turbo-diar",
   "summary_provider": "ollama",
   "summary_model": "llama3.2:latest",
   "total_duration_seconds": "125.5",
