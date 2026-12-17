@@ -8,7 +8,7 @@ import struct
 import wave
 
 import pytest
-from fakes.fake_stt_server import GOOD_KEY, FakeSttServer
+from fakes.fake_stt_server import GOOD_KEY, FakeSttServer, seed_library
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
@@ -39,6 +39,7 @@ def reset(server, monkeypatch, tmp_path):
     st.forget_sessions, st.library_calls = False, 0
     st.live_queries.clear()
     st.connections = 0
+    seed_library(st)
     monkeypatch.setattr(stt, "RETRY_DELAYS", (0.05, 0.05, 0.05))
     monkeypatch.setattr(transcription_jobs, "recordings_dir", lambda: tmp_path / "recordings")
 
