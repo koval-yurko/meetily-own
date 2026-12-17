@@ -76,7 +76,7 @@ def http_error(e: SttError) -> HTTPException:
     return HTTPException(400 if e.kind == "bad_request" else 502, str(e))
 
 
-def _cfg(db: sqlite3.Connection) -> SttConfig:
+def stt_config(db: sqlite3.Connection) -> SttConfig:
     try:
         return stt_settings.load_config(db).config()
     except SttError as e:
@@ -90,7 +90,7 @@ class NameBody(BaseModel):
 @router.get("/speaker-library")
 async def get_library(db: Db):
     try:
-        return {"speakers": await list_speakers(_cfg(db))}
+        return {"speakers": await list_speakers(stt_config(db))}
     except SttError as e:
         raise http_error(e) from e
 
@@ -99,7 +99,7 @@ async def get_library(db: Db):
 async def rename(speaker_id: str, body: NameBody, db: Db):
     name = valid_name(body.name)
     try:
-        await rename_speaker(_cfg(db), speaker_id, name)
+        await rename_speaker(stt_config(db), speaker_id, name)
     except SttError as e:
         raise http_error(e) from e
     return {"ok": True}
@@ -108,7 +108,7 @@ async def rename(speaker_id: str, body: NameBody, db: Db):
 @router.delete("/speaker-library/{speaker_id}")
 async def remove(speaker_id: str, db: Db):
     try:
-        await delete_speaker(_cfg(db), speaker_id)
+        await delete_speaker(stt_config(db), speaker_id)
     except SttError as e:
         raise http_error(e) from e
     return {"ok": True}
@@ -117,7 +117,7 @@ async def remove(speaker_id: str, db: Db):
 @router.delete("/speaker-library/{speaker_id}/samples/{sample_id}")
 async def remove_sample(speaker_id: str, sample_id: str, db: Db):
     try:
-        await delete_sample(_cfg(db), speaker_id, sample_id)
+        await delete_sample(stt_config(db), speaker_id, sample_id)
     except SttError as e:
         raise http_error(e) from e
     return {"ok": True}
@@ -126,7 +126,7 @@ async def remove_sample(speaker_id: str, sample_id: str, db: Db):
 @router.get("/speaker-library/{speaker_id}/samples/{sample_id}/audio")
 async def audio(speaker_id: str, sample_id: str, db: Db):
     try:
-        data = await sample_audio(_cfg(db), speaker_id, sample_id)
+        data = await sample_audio(stt_config(db), speaker_id, sample_id)
     except SttError as e:
         raise http_error(e) from e
     return Response(data, media_type="audio/wav")

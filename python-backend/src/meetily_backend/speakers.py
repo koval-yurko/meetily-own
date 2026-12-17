@@ -193,7 +193,7 @@ async def save_to_library(meeting_id: str, body: LibrarySave, request: Request, 
     if start < 0 or end - start < SAMPLE_MIN_S or not inside:
         raise HTTPException(400, "Choose a part of at least 1 second of this speaker's lines.")
     try:
-        cfg = speaker_library._cfg(db)
+        cfg = speaker_library.stt_config(db)
         match = next((s for s in await speaker_library.list_speakers(cfg)
                       if s["name"].strip().casefold() == name.casefold()), None)
         if match and len(match.get("samples", [])) >= MAX_SAMPLES:
@@ -203,6 +203,7 @@ async def save_to_library(meeting_id: str, body: LibrarySave, request: Request, 
         sample = await speaker_library.add_sample(cfg, speaker["id"], clip)
     except SttError as e:
         raise speaker_library.http_error(e) from e
+    name = speaker["name"] if match else name  # the library's own spelling
     names = load_names(db, meeting_id) | dict.fromkeys(body.labels, name)
     with transaction(db):
         db.execute("UPDATE meetings SET speaker_names = ? WHERE id = ?", (json.dumps(names), meeting_id))

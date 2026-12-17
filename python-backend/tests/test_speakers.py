@@ -260,9 +260,10 @@ def test_save_to_library_makes_a_new_speaker(client, server, tmp_path):
 def test_save_to_library_matches_the_name_without_case_and_spaces(client, server, tmp_path):
     configure(client, server)
     meeting_id = diarized_meeting(client, tmp_path)
-    assert save(client, meeting_id, name=" anna ").status_code == 200
+    r = save(client, meeting_id, name=" anna ")
+    assert r.status_code == 200 and r.json()["name"] == "Anna"
     assert len(server.state.library) == 1 and len(server.state.library[LIBRARY_ID]["samples"]) == 2
-    assert speaker_names(client, meeting_id)["Speaker 2"] == "anna"
+    assert speaker_names(client, meeting_id)["Speaker 2"] == "Anna"
 
 
 @needs_ffmpeg
