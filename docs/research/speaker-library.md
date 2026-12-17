@@ -108,9 +108,11 @@ voices Samantha and Daniel, 16 kHz mono).
 
 The service (`https://stt-b.kovalchuk.win`, no path prefix) is not the `gateway.dev` host of the spec. Its
 `/openapi.json` is `stt-a-qwen3-asr-diar 0.1.0`; `setup.gpu` is `mps`, the other `setup` fields and `embedding_model`
-are empty. It has no `/v1beta/uploads`, `/v1beta/files` or `/v1beta/scores` (404). Live matching was not
-re-checked in this card: a plain HTTP GET to a WebSocket route returns 404, which proves nothing, and live speakers
-with library names shipped in PR #27. It has `/health`, `/ping`, `/predict`, `/v1/audio/transcriptions`, `/v1beta/interactions` and the speaker routes.
+are empty. It has `/health`, `/ping`, `/predict`, `/v1/audio/transcriptions`, `/v1beta/interactions` and the speaker routes.
+It has no `/v1beta/uploads`, `/v1beta/files` or `/v1beta/scores` (404).
+
+Live matching was not re-checked in this card. A plain HTTP GET to a WebSocket route returns 404, which proves nothing.
+Live speakers with library names shipped in PR #27.
 
 1. **Batch matching works with `embedding` kept.** `/known` for 1 speaker with 1 sample (13.4 s of voice A) gave
    `embedding` only (no `uri`) and `embedding_model: ""`. An interaction on a 168 s two-voice file with that list

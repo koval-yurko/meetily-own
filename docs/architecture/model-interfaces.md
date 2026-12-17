@@ -223,13 +223,13 @@ Import and re-transcription (`transcription_jobs.py`): the sidecar converts the 
 
 A recording over 2 hours with speakers on uses section 3.3, so the labels stay the same in all parts. With speakers on and a library that is not empty, every recording uses section 3.3 too, so the voices are matched to the library. Without speakers, the parts go to this route one by one.
 
-On the target service (`stt-a-qwen3-asr-diar`), long requests hit that proxy timeout (about 126 s, HTTP `524`), so the parts of 2 hours are a limit of the protocol, not what this service delivers today.
+On the target service (`stt-a-qwen3-asr-diar`), a proxy in front of the service cuts long requests after about 126 s (HTTP `524`). So the parts of 2 hours are a limit of the protocol, not what this service delivers today.
 
 Measured on 2026-12-15 (synthetic 40-minute meeting, 5 voices): 1 request gave 5 labels and 99.3 % of the speech time on the right label. The old 10-minute parts gave 20 labels and 29.7 %.
 
 ### 3.3 Chunks of a recording over 2 hours: `POST /v1beta/interactions`
 
-On the target service (`stt-a-qwen3-asr-diar`), long requests hit that proxy timeout (about 126 s, HTTP `524`), so the parts of 2 hours are a limit of the protocol, not what this service delivers today.
+The proxy timeout of section 3.2 applies to these chunks too.
 
 The OpenAI route has no option to keep speakers across requests. For a recording over 2 hours with speakers on, the sidecar sends the parts in order to this route (STT-B image `0.2.5` or later; STT-B README, "Long recordings in chunks"):
 
