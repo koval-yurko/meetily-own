@@ -81,12 +81,14 @@ export function NameSpeakersDialog({ open, onOpenChange, meetingId, onChanged }:
   const [saving, setSaving] = useState(false);
   const [playing, setPlaying] = useState<string | null>(null);
   const [position, setPosition] = useState<Record<string, number>>({}); // row key -> chunk index
-  const [saved, setSaved] = useState<Set<string>>(new Set()); // `${row key}@${chunk start}`, only while the dialog is open
+  const [saved, setSaved] = useState<Set<string>>(new Set()); // `${row key}@${chunk start}@${name}`, only while the dialog is open
   const [savingChunk, setSavingChunk] = useState<string | null>(null);
   const audio = useRef<HTMLAudioElement | null>(null);
   const path = `/meetings/${encodeURIComponent(meetingId)}/speakers`;
 
+  const request = useRef(0); // bumped by stop(): a clip still loading must not start
   const stop = () => {
+    request.current++;
     if (audio.current) {
       audio.current.pause();
       URL.revokeObjectURL(audio.current.src);
@@ -120,22 +122,26 @@ export function NameSpeakersDialog({ open, onOpenChange, meetingId, onChanged }:
     stop();
     const chunk = row.chunks[position[row.key] ?? 0];
     if (!chunk) return;
+    const id = request.current;
     setPlaying(row.key);
     try {
       const { start, end } = chunk;
       const response = await backendResponse(`${path}/clip?start=${start}&end=${end}`, {});
-      const player = new Audio(URL.createObjectURL(await response.blob()));
+      const blob = await response.blob();
+      if (request.current !== id) return; // stopped or replaced while loading
+      const player = new Audio(URL.createObjectURL(blob));
       audio.current = player;
       player.onended = stop;
       await player.play();
     } catch (error) {
+      if (request.current !== id) return;
       stop();
       toast.error(`Could not play the sample: ${error instanceof Error ? error.message : error}`);
     }
   };
 
   const saveToLibrary = async (row: Row, chunk: Chunk, name: string) => {
-    const id = `${row.key}@${chunk.start}`;
+    const id = `${row.key}@${chunk.start}@${name}`;
     setSavingChunk(id);
     try {
       const result = await backendFetch<{ name: string }>(
@@ -143,7 +149,7 @@ export function NameSpeakersDialog({ open, onOpenChange, meetingId, onChanged }:
         jsonBody('POST', { labels: row.labels, start: chunk.start, end: chunk.end, name }),
       );
       setNames(prev => ({ ...prev, ...Object.fromEntries(row.labels.map(l => [l, result.name])) }));
-      setSaved(prev => new Set(prev).add(id));
+      setSaved(prev => new Set(prev).add(`${row.key}@${chunk.start}@${result.name}`));
       toast.success(`Saved to library as ${result.name}`);
     } catch (error) {
       toast.error(`Could not save to the library: ${error instanceof Error ? error.message : error}`);
@@ -213,37 +219,37 @@ export function NameSpeakersDialog({ open, onOpenChange, meetingId, onChanged }:
                 stop();
                 setPosition(prev => ({ ...prev, [row.key]: to }));
               };
-              const chunkId = chunk && `${row.key}@${chunk.start}`;
+              const chunkId = chunk && `${row.key}@${chunk.start}@${typed.trim()}`;
               return (
                 <div key={row.key} className="space-y-1">
                   <div className="flex items-center gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="shrink-0"
-                    disabled={!data.has_audio || !chunk}
-                    onClick={() => (playing === row.key ? stop() : play(row))}
-                    title={!data.has_audio ? 'This meeting has no audio file' : playing === row.key ? 'Stop' : 'Play a sample'}
-                    aria-label={`${playing === row.key ? 'Stop' : 'Play'} the sample of ${title}`}
-                  >
-                    {playing === row.key ? <Square className="h-4 w-4" /> : <Play className="h-4 w-4" />}
-                  </Button>
-                  <div className="w-28 shrink-0">
-                    <p className="text-sm font-medium text-gray-800 truncate" title={title}>{title}</p>
-                    <p className="text-xs text-gray-500">{row.segments} {row.segments === 1 ? 'line' : 'lines'}</p>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="shrink-0"
+                      disabled={!data.has_audio || !chunk}
+                      onClick={() => (playing === row.key ? stop() : play(row))}
+                      title={!data.has_audio ? 'This meeting has no audio file' : playing === row.key ? 'Stop' : 'Play a sample'}
+                      aria-label={`${playing === row.key ? 'Stop' : 'Play'} the sample of ${title}`}
+                    >
+                      {playing === row.key ? <Square className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+                    </Button>
+                    <div className="w-28 shrink-0">
+                      <p className="text-sm font-medium text-gray-800 truncate" title={title}>{title}</p>
+                      <p className="text-xs text-gray-500">{row.segments} {row.segments === 1 ? 'line' : 'lines'}</p>
+                    </div>
+                    <Input
+                      value={typed}
+                      placeholder={row.labels[0]}
+                      maxLength={100}
+                      aria-label={`Name of ${title}`}
+                      onChange={e => {
+                        const value = e.target.value;
+                        setNames(prev => ({ ...prev, ...Object.fromEntries(row.labels.map(l => [l, value])) }));
+                      }}
+                    />
                   </div>
-                  <Input
-                    value={typed}
-                    placeholder={row.labels[0]}
-                    maxLength={100}
-                    aria-label={`Name of ${title}`}
-                    onChange={e => {
-                      const value = e.target.value;
-                      setNames(prev => ({ ...prev, ...Object.fromEntries(row.labels.map(l => [l, value])) }));
-                    }}
-                  />
-                </div>
                   {chunk && (
                     <>
                       <p className="text-xs text-gray-600 line-clamp-2" title={chunk.text}>{chunk.text}</p>

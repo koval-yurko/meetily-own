@@ -21,6 +21,7 @@ const speakers = {
   ],
 };
 let failLibrary = false;
+const clipGates: Promise<void>[] = []; // each clip request awaits the next gate, if any
 const calls: { path: string; init?: RequestInit }[] = [];
 mock.module('../../src/services/backendService', () => ({
   backendFetch: async (path: string, init?: RequestInit) => {
@@ -31,7 +32,7 @@ mock.module('../../src/services/backendService', () => ({
     }
     return speakers;
   },
-  backendResponse: async (path: string) => { calls.push({ path }); return new Response(new Blob(['RIFF'])); },
+  backendResponse: async (path: string) => { calls.push({ path }); await clipGates.shift(); return new Response(new Blob(['RIFF'])); },
   jsonBody: (method: string, body: unknown) => ({ method, body: JSON.stringify(body) }),
 }));
 const success = mock((_message: string, _options?: { duration: number; action: { label: string; onClick: () => void } }) => {});
@@ -45,8 +46,10 @@ globalThis.Audio = class {
   async play() { played.push(this.src); }
   pause() {}
 } as unknown as typeof Audio;
-URL.createObjectURL = () => 'blob:sample';
-URL.revokeObjectURL = () => {};
+let urls = 0;
+const revoked: string[] = [];
+URL.createObjectURL = () => `blob:${++urls}`;
+URL.revokeObjectURL = (url: string) => { revoked.push(url); };
 
 const { NameSpeakersDialog } = await import('../../src/components/MeetingDetails/NameSpeakersDialog');
 
@@ -56,6 +59,9 @@ afterEach(async () => {
   renderer = undefined;
   calls.length = 0;
   played.length = 0;
+  revoked.length = 0;
+  urls = 0;
+  clipGates.length = 0;
   success.mockClear();
   failLibrary = false;
   speakers.has_audio = true;
@@ -118,7 +124,40 @@ test('Play plays the current chunk', async () => {
   await act(async () => byLabel('Next chunk of Me').props.onClick());
   await act(async () => { await byLabel('Play the sample of Me').props.onClick(); });
   expect(calls.at(-1)!.path).toBe('/meetings/m1/speakers/clip?start=10&end=14');
-  expect(played).toEqual(['blob:sample']);
+  expect(played).toEqual(['blob:1']);
+});
+
+test('Play on another row while the first clip loads plays only the second clip', async () => {
+  await mount();
+  let openA!: () => void;
+  clipGates.push(new Promise<void>(res => { openA = res; }));
+  let first!: Promise<void>;
+  await act(async () => { first = byLabel('Play the sample of Me').props.onClick(); });
+  await act(async () => { await byLabel('Play the sample of Speaker 2').props.onClick(); });
+  await act(async () => { openA(); await first; });
+  expect(played).toEqual(['blob:1']); // the second clip only
+  expect(revoked).toContain('blob:2'); // the late first clip is dropped and released
+});
+
+test('Stop during a pending fetch plays nothing', async () => {
+  await mount();
+  let open!: () => void;
+  clipGates.push(new Promise<void>(res => { open = res; }));
+  let pending!: Promise<void>;
+  await act(async () => { pending = byLabel('Play the sample of Me').props.onClick(); });
+  await act(async () => byLabel('Stop the sample of Me').props.onClick());
+  await act(async () => { open(); await pending; });
+  expect(played).toEqual([]);
+});
+
+test('an edited name shows Save to library again', async () => {
+  await mount();
+  const save = () => byLabel('Save the chunk of Speaker 2 to the library');
+  await act(async () => input('Speaker 2').props.onChange({ target: { value: 'Anna' } }));
+  await act(async () => { await save().props.onClick(); });
+  expect(nodeText(save())).toContain('Saved');
+  await act(async () => input('Speaker 2').props.onChange({ target: { value: 'Anne' } }));
+  expect(nodeText(save())).toBe('Save to library');
 });
 
 test('Save to library posts the chunk with the typed name and shows the library spelling', async () => {
