@@ -5,23 +5,26 @@ Labels per transcript segment: "Me" when the microphone was active for at least 
 ("Speaker N", batch STT with diarize on), else "Others" when the recording has microphone activity
 data, else no label. The user gives names to labels per meeting (meetings.speaker_names, JSON).
 
-Routes: GET/PUT /meetings/{id}/speakers, GET /meetings/{id}/speakers/clip.
+Routes: GET/PUT /meetings/{id}/speakers, GET /meetings/{id}/speakers/clip, POST /meetings/{id}/speakers/library.
 """
 
 import asyncio
 import json
 import logging
 import sqlite3
+import tempfile
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 
+from . import speaker_library
 from . import (
     transcription_jobs as jobs,  # module import: transcription_jobs imports this module too
 )
 from .db import transaction
 from .deps import get_db
+from .stt import SttError
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -29,7 +32,9 @@ router = APIRouter()
 ME = "Me"
 OTHERS = "Others"
 MIC_ACTIVITY_FILE = "mic_activity.json"
-SAMPLE_MIN_S, SAMPLE_MAX_S = 4.0, 8.0
+CLIP_MAX_S = 30.0
+SAMPLE_MIN_S = 1.0  # the shortest chunk the library takes
+MAX_SAMPLES = 10
 
 
 def load_mic_intervals(folder: str | Path | None) -> list[tuple[float, float]] | None:
@@ -69,17 +74,6 @@ def display(speaker: str | None, names: dict[str, str]) -> str | None:
     return names.get(speaker, speaker) if speaker else None
 
 
-def _sample(segments: list[sqlite3.Row]) -> dict | None:
-    """A 4-8 s part of the speaker's audio: the first segment of 4 s or more, else the longest one."""
-    timed = [(r["audio_start_time"], r["audio_end_time"]) for r in segments
-             if r["audio_start_time"] is not None and r["audio_end_time"] is not None
-             and r["audio_end_time"] > r["audio_start_time"]]
-    if not timed:
-        return None
-    start, end = next(((a, b) for a, b in timed if b - a >= SAMPLE_MIN_S), max(timed, key=lambda t: t[1] - t[0]))
-    return {"start": start, "end": min(end, start + SAMPLE_MAX_S)}
-
-
 def _meeting(db: sqlite3.Connection, meeting_id: str) -> sqlite3.Row:
     row = db.execute("SELECT id, folder_path FROM meetings WHERE id = ?", (meeting_id,)).fetchone()
     if row is None:
@@ -94,10 +88,16 @@ def _audio(folder: str | None) -> Path | None:
         return None
 
 
+def _chunks(rows: list[sqlite3.Row]) -> list[dict]:
+    return [{"start": r["audio_start_time"], "end": r["audio_end_time"], "text": r["transcript"]} for r in rows
+            if r["audio_start_time"] is not None and r["audio_end_time"] is not None
+            and r["audio_end_time"] > r["audio_start_time"]]
+
+
 def speakers_of(db: sqlite3.Connection, meeting_id: str) -> dict:
     m = _meeting(db, meeting_id)
     rows = db.execute(
-        "SELECT speaker, audio_start_time, audio_end_time FROM transcripts WHERE meeting_id = ? AND speaker IS NOT NULL"
+        "SELECT speaker, transcript, audio_start_time, audio_end_time FROM transcripts WHERE meeting_id = ? AND speaker IS NOT NULL"
         " ORDER BY audio_start_time ASC", (meeting_id,)).fetchall()
     by_label: dict[str, list[sqlite3.Row]] = {}
     for r in rows:
@@ -105,7 +105,7 @@ def speakers_of(db: sqlite3.Connection, meeting_id: str) -> dict:
     names = load_names(db, meeting_id)
     return {
         "has_audio": _audio(m["folder_path"]) is not None,
-        "speakers": [{"label": k, "name": names.get(k, k), "segments": len(v), "sample": _sample(v)}
+        "speakers": [{"label": k, "name": names.get(k, k), "segments": len(v), "chunks": _chunks(v)}
                      for k, v in by_label.items()],
     }
 
@@ -134,25 +134,76 @@ def set_speakers(meeting_id: str, body: SpeakerNames, db=Depends(get_db)):
     return speakers_of(db, meeting_id)
 
 
+async def cut_clip(request_app, audio: Path, start: float, seconds: float) -> bytes:
+    """16 kHz mono WAV of `seconds` from `start`."""
+    try:
+        ffmpeg = jobs.ffmpeg_binary(request_app)
+    except jobs.JobError as e:
+        raise HTTPException(500, str(e)) from None
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "clip.wav"  # a file, not a pipe: ffmpeg writes the real lengths into the WAV header
+        proc = await asyncio.create_subprocess_exec(
+            ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", f"{start:.3f}", "-t",
+            f"{seconds:.3f}", "-i", str(audio), "-vn", "-ac", "1", "-ar", "16000", "-f", "wav", str(out),
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+        )
+        await proc.wait()
+        data = out.read_bytes() if proc.returncode == 0 and out.exists() else b""
+    if not data:
+        log.warning("ffmpeg clip failed with code %s", proc.returncode)
+        raise HTTPException(500, "The audio sample could not be cut.")
+    return data
+
+
 @router.get("/meetings/{meeting_id}/speakers/clip")
 async def speaker_clip(meeting_id: str, start: float, end: float, request: Request, db=Depends(get_db)):
-    """A WAV part of the meeting audio (at most 8 s) to play in the Name Speakers dialog."""
+    """A WAV part of the meeting audio (at most 30 s) to play in the Name Speakers dialog."""
     audio = _audio(_meeting(db, meeting_id)["folder_path"])
     if audio is None:
         raise HTTPException(404, "This meeting has no audio file")
     if start < 0 or end <= start:
         raise HTTPException(400, "The clip needs 0 <= start < end")
+    return Response(await cut_clip(request.app, audio, start, min(end - start, CLIP_MAX_S)), media_type="audio/wav")
+
+
+class LibrarySave(BaseModel):
+    labels: list[str]
+    start: float
+    end: float
+    name: str
+
+
+@router.post("/meetings/{meeting_id}/speakers/library")
+async def save_to_library(meeting_id: str, body: LibrarySave, request: Request, db=Depends(get_db)):
+    """Adds a chunk (at most 30 s) of the labels' audio as a sample of the named library speaker."""
+    m = _meeting(db, meeting_id)
+    rows = db.execute(
+        "SELECT speaker, audio_start_time, audio_end_time FROM transcripts WHERE meeting_id = ? AND speaker IS NOT NULL",
+        (meeting_id,)).fetchall()
+    unknown = set(body.labels) - {r["speaker"] for r in rows}
+    if unknown or not body.labels:
+        raise HTTPException(400, f"Unknown speaker: {min(unknown)}" if unknown else "Choose a speaker.")
+    name = speaker_library.valid_name(body.name)
+    audio = _audio(m["folder_path"])
+    if audio is None:
+        raise HTTPException(404, "This meeting has no audio file")
+    start, end = body.start, body.end
+    inside = any(r["speaker"] in body.labels and r["audio_start_time"] is not None and r["audio_end_time"] is not None
+                 and r["audio_start_time"] - 0.01 <= start and end <= r["audio_end_time"] + 0.01 for r in rows)
+    if start < 0 or end - start < SAMPLE_MIN_S or not inside:
+        raise HTTPException(400, "Choose a part of at least 1 second of this speaker's lines.")
     try:
-        ffmpeg = jobs.ffmpeg_binary(request.app)
-    except jobs.JobError as e:
-        raise HTTPException(500, str(e)) from None
-    proc = await asyncio.create_subprocess_exec(
-        ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", f"{start:.3f}", "-t",
-        f"{min(end - start, SAMPLE_MAX_S):.3f}", "-i", str(audio), "-vn", "-ac", "1", "-ar", "16000", "-f", "wav", "pipe:1",
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
-    )
-    data, _ = await proc.communicate()
-    if proc.returncode != 0 or not data:
-        log.warning("ffmpeg clip failed with code %s", proc.returncode)
-        raise HTTPException(500, "The audio sample could not be cut.")
-    return Response(data, media_type="audio/wav")
+        cfg = speaker_library._cfg(db)
+        match = next((s for s in await speaker_library.list_speakers(cfg)
+                      if s["name"].strip().casefold() == name.casefold()), None)
+        if match and len(match.get("samples", [])) >= MAX_SAMPLES:
+            raise HTTPException(400, f"{match['name']} already has {MAX_SAMPLES} samples. Remove one in Settings → Speakers.")
+        clip = await cut_clip(request.app, audio, start, min(end - start, CLIP_MAX_S))
+        speaker = match or await speaker_library.create_speaker(cfg, name)
+        sample = await speaker_library.add_sample(cfg, speaker["id"], clip)
+    except SttError as e:
+        raise speaker_library.http_error(e) from e
+    names = load_names(db, meeting_id) | dict.fromkeys(body.labels, name)
+    with transaction(db):
+        db.execute("UPDATE meetings SET speaker_names = ? WHERE id = ?", (json.dumps(names), meeting_id))
+    return {"speaker_id": speaker["id"], "sample_id": sample["id"], "name": name}
