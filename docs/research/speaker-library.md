@@ -100,6 +100,29 @@ memory only (as today); never log them.
    Check that the time for 1 hour is near the `/v1/audio/transcriptions` time.
 4. **Library size limit.** `/known` gives at most 100 speakers. Enough for 1 user; no paging planned.
 
+### Results (2026-12-17)
+
+Tested with synthetic speech only (macOS `say`, voices Samantha and Daniel, 16 kHz mono). The service is the one
+`STT_BASE_URL` in the dev `.env` points to, not the `gateway.dev` host of the spec (the dev key is not valid there).
+That service differs from the spec: its `/openapi.json` is titled `stt-a-qwen3-asr-diar 0.1.0`, `setup.gpu` is `mps`,
+`setup.diarization` and `embedding_model` are empty, and it has no `/v1beta/uploads` or `/v1beta/files` routes (404).
+
+1. **Batch matching works with `embedding` kept.** `/known` for 1 speaker with 1 sample (13.4 s of voice A) gave
+   `embedding` only (no `uri`) and `embedding_model: ""`. An interaction on a 168 s two-voice file with that list
+   unchanged answered 200 in 15.0 s: all 276 words of voice A got `known:<id>`, voice B got `spk_1`;
+   `speaker_match.clusters` scored 0.963 for voice A and 0.136 for voice B. Without `known_speakers`: `spk_1`/`spk_2`,
+   no `speaker_match`, 12.9 s. The uri-only variant could not be tried (no `uri` in `/known`). Decision: keep
+   `embedding` (Task 4 step 5).
+2. **`file_id` does not apply on this service.** `POST /v1beta/speakers/{id}/samples` with the spec's JSON body
+   answers 400 "audio does not decode"; it takes the WAV clip itself as the body (`content-type: audio/wav`) and
+   answers 201 `{sample: {id, speaker_id, seconds: 13.43, created}}`, with no `file_id`, `start` or `end`.
+   `GET .../samples/{sid}/audio` gives the WAV bytes (200, `audio/wav`), not a signed URL. The spec flow
+   (upload + `file_id` + `start: 0`) is untested.
+3. **Cost: same time.** 11.2 min of 16 kbit/s Opus (1.35 MB): `/v1/audio/transcriptions` (diarize) 44.6 s,
+   `/v1beta/interactions` (base64, accepted, diarization) 45.3 s, ratio 1.02. A 33.6 min file got `524` after
+   about 126 s on both routes (proxy timeout in front of the service), so 1 hour in 1 request fails on this service
+   for both routes alike.
+
 ## 5. Plan of work (1 PR)
 
 1. Sidecar library proxy and "Add to library" route; fake gateway: the full library routes and uploads.
