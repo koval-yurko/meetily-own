@@ -503,6 +503,7 @@ pub fn run() {
             call_windows::call_prompt_cancel,
             call_windows::call_prompt_begin_edit,
             call_windows::call_prompt_close_end,
+            call_windows::call_prompt_stop_ask,
             call_windows::detected_meeting_saved,
             call_windows::detected_start_failed,
             audio::recording_preferences::get_current_audio_backend,
