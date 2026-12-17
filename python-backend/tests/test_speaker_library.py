@@ -7,6 +7,7 @@ import base64
 import httpx
 import pytest
 from fakes.fake_stt_server import GOOD_KEY, LIBRARY_ID, wav_bytes
+from fastapi import HTTPException
 from test_speakers import configure
 from test_transcription import client, reset, server  # noqa: F401 (fixtures)
 
@@ -96,3 +97,13 @@ def test_ids_are_quoted_in_the_gateway_path(server):
         asyncio.run(speaker_library.delete_speaker(cfg, "a/b"))
     assert server.state.library_paths[-1].endswith("/v1beta/speakers/a%2Fb")
     assert LIBRARY_ID in server.state.library
+
+
+@pytest.mark.parametrize("bad", [".", "..", ""])
+def test_dot_and_empty_ids_never_reach_the_gateway(client, server, bad):
+    cfg = SttConfig(base_url=server.url, api_key=GOOD_KEY)
+    for call in (lambda: speaker_library.delete_speaker(cfg, bad), lambda: speaker_library.delete_sample(cfg, LIBRARY_ID, bad)):
+        with pytest.raises(HTTPException) as e:
+            asyncio.run(call())
+        assert e.value.status_code == 400 and e.value.detail == "Unknown speaker or sample id."
+    assert server.state.library_paths == [] and LIBRARY_ID in server.state.library

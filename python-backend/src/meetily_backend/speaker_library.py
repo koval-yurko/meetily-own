@@ -20,6 +20,8 @@ Db = Annotated[sqlite3.Connection, Depends(get_db)]
 
 
 def _q(value: str) -> str:
+    if value in ("", ".", ".."):  # quote() keeps dots: a dot segment would leave the speakers path
+        raise HTTPException(400, "Unknown speaker or sample id.")
     return quote(value, safe="")
 
 

@@ -142,6 +142,12 @@ class Job:
         self.publish(event)
 
 
+def merge_library(carry: dict, library: list[dict]) -> dict:
+    """The carry plus the library voices it lacks; an entry without id counts by its label."""
+    have = {k.get("id", k.get("label")) for k in carry["known_speakers"]}
+    return {**carry, "known_speakers": carry["known_speakers"] + [k for k in library if k.get("id") not in have]}
+
+
 async def transcribe_audio(job: Job, ffmpeg: str, source: Path, cfg, batch: BatchSTT,
                            start: int, end: int, use_library: bool = True) -> tuple[list[SttSegment], float, dict[str, str]]:
     """Progress from `start` to `end` percent; returns the segments in file time, the duration and
@@ -169,8 +175,7 @@ async def transcribe_audio(job: Job, ffmpeg: str, source: Path, cfg, batch: Batc
                          if len(parts) > 1 else "Transcribing...")
             if cfg.diarize and (len(parts) > 1 or carry):  # over 2 hours or a library: the voices go on from part to part
                 if i and carry:  # the answer lists only the voices heard in the part before: add the library voices it lacks
-                    have = {k.get("id") for k in carry["known_speakers"]}
-                    carry = {**carry, "known_speakers": carry["known_speakers"] + [k for k in library_known if k.get("id") not in have]}
+                    carry = merge_library(carry, library_known)
                 try:
                     found, carry = await batch.transcribe_chunk(path, cfg, carry)
                 except SttError as e:

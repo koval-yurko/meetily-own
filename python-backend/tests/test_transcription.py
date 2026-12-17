@@ -341,3 +341,12 @@ def test_failed_retranscription_keeps_the_old_transcript(client, server, tmp_pat
     client.post("/retranscriptions", json={"meeting_id": meeting_id})
     assert job_events(client, meeting_id)[-1]["type"] == "error"
     assert [t["text"] for t in client.get(f"/meetings/{meeting_id}").json()["transcripts"]] == ["old"]
+
+
+def test_merge_library_keys_a_carry_entry_without_id_by_its_label():
+    from meetily_backend.transcription_jobs import merge_library
+    carry = {"embedding_model": "m", "known_speakers": [{"label": "spk_1"}, {"id": "a"}]}
+    library = [{"id": "a"}, {"id": "b"}]
+    merged = merge_library(carry, library)
+    assert merged["known_speakers"] == [{"label": "spk_1"}, {"id": "a"}, {"id": "b"}] and merged["embedding_model"] == "m"
+    assert merge_library(merged, library) == merged

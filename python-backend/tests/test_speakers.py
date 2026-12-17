@@ -315,6 +315,17 @@ def test_save_to_library_with_the_library_down(client, server, tmp_path):
     assert speaker_names(client, meeting_id) == {"Speaker 1": "Speaker 1", "Speaker 2": "Speaker 2"}
 
 
+@needs_ffmpeg
+def test_failed_sample_removes_the_new_speaker_but_not_a_matched_one(client, server, tmp_path):
+    configure(client, server)
+    meeting_id = diarized_meeting(client, tmp_path)
+    server.state.reject_samples = True
+    assert save(client, meeting_id).status_code == 400
+    assert list(library_names(server)) == ["Anna"]  # no empty "Petro"
+    assert save(client, meeting_id, name="anna").status_code == 400
+    assert list(library_names(server)) == ["Anna"]  # the matched speaker stays
+
+
 def run_import(client, server, tmp_path, diarize=True, seconds=25.0):
     configure(client, server, diarize=diarize)
     source = tmp_path / "meeting.wav"

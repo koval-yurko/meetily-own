@@ -14,12 +14,14 @@ const library = () => ({
 let listing: () => unknown = library;
 let listFails = 0;
 let writeFails = false;
+let writeGate: Promise<void> | undefined;
 const calls: { path: string; init?: RequestInit }[] = [];
 const clipGates: Promise<void>[] = [];
 mock.module('../../src/services/backendService', () => ({
   backendFetch: async (path: string, init?: RequestInit) => {
     calls.push({ path, init });
     if (!init && listFails > 0) { listFails--; throw new Error('The transcription service refused the API key. Check the API key in Settings.'); }
+    if (init) await writeGate;
     if (init && writeFails) throw new Error('boom');
     return init ? {} : listing();
   },
@@ -44,7 +46,7 @@ URL.revokeObjectURL = (url: string) => { revoked.push(url); };
 const { SpeakerLibrarySettings } = await import('../../src/components/SpeakerLibrarySettings');
 
 let renderer: ReactTestRenderer | undefined;
-beforeEach(() => { listing = library; listFails = 0; writeFails = false; revoked.length = 0; error.mockClear(); });
+beforeEach(() => { listing = library; listFails = 0; writeFails = false; writeGate = undefined; revoked.length = 0; error.mockClear(); });
 afterEach(async () => {
   if (renderer) await act(async () => renderer!.unmount());
   renderer = undefined; calls.length = 0; played.length = 0; urls = 0; clipGates.length = 0;
@@ -146,11 +148,35 @@ test('Enter in the rename field saves only a valid name', async () => {
   await act(async () => byLabel('Rename Anna').props.onClick());
   const field = () => renderer!.root.find(n => n.type === 'input');
   await act(async () => field().props.onChange({ target: { value: ' ' } }));
-  await act(async () => { await field().props.onKeyDown({ key: 'Enter' }); });
+  await act(async () => { await field().props.onKeyDown({ key: 'Enter', nativeEvent: { isComposing: false } }); });
   expect(writes()).toEqual([]);
   await act(async () => field().props.onChange({ target: { value: 'Anna K' } }));
-  await act(async () => { await field().props.onKeyDown({ key: 'Enter' }); });
+  await act(async () => { await field().props.onKeyDown({ key: 'Enter', nativeEvent: { isComposing: false } }); });
   expect(writes()).toEqual(['PUT /speaker-library/a%201']);
+});
+
+test('Enter during IME composition does not rename', async () => {
+  await mount();
+  await act(async () => byLabel('Rename Anna').props.onClick());
+  const field = () => renderer!.root.find(n => n.type === 'input');
+  await act(async () => field().props.onChange({ target: { value: 'Anna K' } }));
+  await act(async () => { await field().props.onKeyDown({ key: 'Enter', nativeEvent: { isComposing: true } }); });
+  expect(writes()).toEqual([]);
+});
+
+test('while a rename is in flight, Enter and Save send no second PUT', async () => {
+  await mount();
+  let release!: () => void;
+  writeGate = new Promise(r => { release = r; });
+  await act(async () => byLabel('Rename Anna').props.onClick());
+  const field = () => renderer!.root.find(n => n.type === 'input');
+  await act(async () => field().props.onChange({ target: { value: 'Anna K' } }));
+  await act(async () => { field().props.onKeyDown({ key: 'Enter', nativeEvent: { isComposing: false } }); });
+  await act(async () => { field().props.onKeyDown({ key: 'Enter', nativeEvent: { isComposing: false } }); });
+  expect(byText('Save').props.disabled).toBe(true);
+  await act(async () => { byText('Save').props.onClick(); });
+  expect(writes()).toEqual(['PUT /speaker-library/a%201']);
+  await act(async () => release());
 });
 
 test('failed removals say what failed', async () => {

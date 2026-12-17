@@ -200,7 +200,15 @@ async def save_to_library(meeting_id: str, body: LibrarySave, request: Request, 
             raise HTTPException(400, f"{match['name']} already has {MAX_SAMPLES} samples. Remove one in Settings → Speakers.")
         clip = await cut_clip(request.app, audio, start, min(end - start, CLIP_MAX_S))
         speaker = match or await speaker_library.create_speaker(cfg, name)
-        sample = await speaker_library.add_sample(cfg, speaker["id"], clip)
+        try:
+            sample = await speaker_library.add_sample(cfg, speaker["id"], clip)
+        except SttError:
+            if not match:  # do not leave the empty speaker we just made
+                try:
+                    await speaker_library.delete_speaker(cfg, speaker["id"])
+                except SttError as e:
+                    log.warning("Library: the empty new speaker was not removed (%s)", e.kind)
+            raise
     except SttError as e:
         raise speaker_library.http_error(e) from e
     name = speaker["name"] if match else name  # the library's own spelling

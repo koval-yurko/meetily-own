@@ -20,6 +20,8 @@ export function SpeakerLibrarySettings() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const [confirm, setConfirm] = useState<{ text: string; run: () => Promise<unknown>; failure: string } | null>(null);
+  const [renameBusy, setRenameBusy] = useState(false);
+  const renameRunning = useRef(false); // set at once: state would lag behind two quick Enters
   const [playing, setPlaying] = useState<string | null>(null);
   const audio = useRef<HTMLAudioElement | null>(null);
   const request = useRef(0); // bumped by stop(): a clip still loading must not start
@@ -77,9 +79,17 @@ export function SpeakerLibrarySettings() {
   };
 
   const saveRename = async () => {
+    if (renameRunning.current) return;
+    renameRunning.current = true;
+    setRenameBusy(true);
     const target = renaming!;
-    if (await run(() => backendFetch(base(target.id), jsonBody('PUT', { name: target.name.trim() })), 'Could not rename the speaker')) {
-      setRenaming(null);
+    try {
+      if (await run(() => backendFetch(base(target.id), jsonBody('PUT', { name: target.name.trim() })), 'Could not rename the speaker')) {
+        setRenaming(null);
+      }
+    } finally {
+      renameRunning.current = false;
+      setRenameBusy(false);
     }
   };
 
@@ -117,9 +127,9 @@ export function SpeakerLibrarySettings() {
                   value={renaming.name}
                   aria-label={`New name of ${speaker.name}`}
                   onChange={e => setRenaming({ id: speaker.id, name: e.target.value })}
-                  onKeyDown={e => { if (e.key === 'Enter' && nameOk) saveRename(); }}
+                  onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && nameOk) saveRename(); }}
                 />
-                <Button size="sm" disabled={!nameOk} onClick={saveRename}>Save</Button>
+                <Button size="sm" disabled={!nameOk || renameBusy} onClick={saveRename}>Save</Button>
                 <Button size="sm" variant="outline" onClick={() => setRenaming(null)}>Cancel</Button>
               </>
             ) : (

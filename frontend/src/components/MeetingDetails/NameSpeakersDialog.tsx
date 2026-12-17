@@ -151,9 +151,15 @@ export function NameSpeakersDialog({ open, onOpenChange, meetingId, onChanged }:
       setNames(prev => ({ ...prev, ...Object.fromEntries(row.labels.map(l => [l, result.name])) }));
       setSaved(prev => new Set(prev).add(`${row.key}@${chunk.start}@${result.name}`));
       toast.success(`Saved to library as ${result.name}`);
-      await onChanged(); // the server wrote the meeting's names
     } catch (error) {
       toast.error(`Could not save to the library: ${error instanceof Error ? error.message : error}`);
+      setSavingChunk(null);
+      return;
+    }
+    try {
+      await onChanged(); // the server wrote the meeting's names
+    } catch (error) {
+      toast.error(`Saved to library, but the transcript could not be refreshed: ${error instanceof Error ? error.message : error}`);
     } finally {
       setSavingChunk(null);
     }

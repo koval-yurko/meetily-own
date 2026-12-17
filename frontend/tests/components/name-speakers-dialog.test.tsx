@@ -279,3 +279,30 @@ test('the app CSP lets the <audio> element play the blob: sample (else WebKit: "
   const conf = await Bun.file(new URL('../../src-tauri/tauri.conf.json', import.meta.url).pathname).json();
   expect(conf.app.security.csp['media-src'].split(' ')).toContain('blob:');
 });
+
+test('a failed reload after a successful library save says so and keeps "Saved"', async () => {
+  const changed = mock(async () => { throw new Error('reload failed'); });
+  await act(async () => {
+    renderer = create(<NameSpeakersDialog open onOpenChange={() => {}} meetingId="m1" onChanged={changed} />);
+  });
+  error.mockClear();
+  await act(async () => input('Speaker 2').props.onChange({ target: { value: 'Anna' } }));
+  await act(async () => { await byLabel('Save the chunk of Speaker 2 to the library').props.onClick(); });
+  expect(error.mock.calls.map(c => c[0])).toEqual(['Saved to library, but the transcript could not be refreshed: reload failed']);
+  expect(nodeText(byLabel('Save the chunk of Speaker 2 to the library'))).toContain('Saved');
+});
+
+test('a row that joins several labels posts all of them', async () => {
+  const saved = speakers.speakers;
+  speakers.speakers = [
+    { label: 'Speaker 1', name: 'Anna', segments: 2, chunks: [{ start: 3, end: 7, text: 'a' }] },
+    { label: 'Speaker 4', name: 'Anna', segments: 3, chunks: [] },
+  ];
+  try {
+    await mount();
+    await act(async () => { await byLabel('Save the chunk of Speaker 1, Speaker 4 to the library').props.onClick(); });
+    expect(libraryPosts()).toEqual([{ labels: ['Speaker 1', 'Speaker 4'], start: 3, end: 7, name: 'Anna' }]);
+  } finally {
+    speakers.speakers = saved;
+  }
+});

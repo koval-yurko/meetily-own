@@ -65,6 +65,7 @@ def seed_library(s) -> None:
     s.library_malformed = False  # GET /v1beta/speakers answers a body of the wrong shape
     s.reject_known = False  # interactions answer 400 when known_speakers has a speaker without label
     s.echo_only_heard = False  # interactions answer only the speakers heard in the chunk
+    s.reject_samples = False  # POST .../samples answers 400
     s.library_paths = []  # raw request paths of the DELETE library calls
 
 
@@ -234,7 +235,7 @@ def make_app() -> FastAPI:
             return not_found()
         data = await request.body()
         seconds = audio_seconds(data) if len(data) <= MAX_SAMPLE_BYTES else None
-        if seconds is None or len(s.library[sid]["samples"]) >= MAX_SAMPLES:
+        if s.reject_samples or seconds is None or len(s.library[sid]["samples"]) >= MAX_SAMPLES:
             return JSONResponse({"error": {"message": "sample refused"}}, status_code=400)
         sample = {"id": str(uuid.uuid4()), "speaker_id": sid, "seconds": seconds, "created": now()}
         s.library[sid]["samples"].append(sample)
