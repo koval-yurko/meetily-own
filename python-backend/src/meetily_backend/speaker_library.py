@@ -4,6 +4,8 @@ Never log response bodies of /v1beta/speakers/known: they hold voice vectors.
 """
 
 import sqlite3
+from typing import Annotated
+from urllib.parse import quote
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Response
@@ -14,6 +16,11 @@ from .deps import get_db
 from .stt import LIBRARY_TIMEOUT, SttConfig, SttError, _raise_for
 
 router = APIRouter()
+Db = Annotated[sqlite3.Connection, Depends(get_db)]
+
+
+def _q(value: str) -> str:
+    return quote(value, safe="")
 
 
 async def _call(cfg: SttConfig, method: str, path: str, headers: dict | None = None, **kw) -> httpx.Response:
@@ -38,24 +45,24 @@ async def create_speaker(cfg: SttConfig, name: str) -> dict:
 
 
 async def rename_speaker(cfg: SttConfig, speaker_id: str, name: str) -> None:
-    await _call(cfg, "PUT", f"/{speaker_id}", json={"name": name})
+    await _call(cfg, "PUT", f"/{_q(speaker_id)}", json={"name": name})
 
 
 async def delete_speaker(cfg: SttConfig, speaker_id: str) -> None:
-    await _call(cfg, "DELETE", f"/{speaker_id}")
+    await _call(cfg, "DELETE", f"/{_q(speaker_id)}")
 
 
 async def delete_sample(cfg: SttConfig, speaker_id: str, sample_id: str) -> None:
-    await _call(cfg, "DELETE", f"/{speaker_id}/samples/{sample_id}")
+    await _call(cfg, "DELETE", f"/{_q(speaker_id)}/samples/{_q(sample_id)}")
 
 
 async def sample_audio(cfg: SttConfig, speaker_id: str, sample_id: str) -> bytes:
-    return (await _call(cfg, "GET", f"/{speaker_id}/samples/{sample_id}/audio")).content
+    return (await _call(cfg, "GET", f"/{_q(speaker_id)}/samples/{_q(sample_id)}/audio")).content
 
 
 async def add_sample(cfg: SttConfig, speaker_id: str, clip: bytes) -> dict:
     headers = {"content-type": "audio/wav"}
-    return (await _call(cfg, "POST", f"/{speaker_id}/samples", content=clip, headers=headers)).json()["sample"]
+    return (await _call(cfg, "POST", f"/{_q(speaker_id)}/samples", content=clip, headers=headers)).json()["sample"]
 
 
 def valid_name(name: str) -> str:
@@ -81,7 +88,7 @@ class NameBody(BaseModel):
 
 
 @router.get("/speaker-library")
-async def get_library(db: sqlite3.Connection = Depends(get_db)):
+async def get_library(db: Db):
     try:
         return {"speakers": await list_speakers(_cfg(db))}
     except SttError as e:
@@ -89,7 +96,7 @@ async def get_library(db: sqlite3.Connection = Depends(get_db)):
 
 
 @router.put("/speaker-library/{speaker_id}")
-async def rename(speaker_id: str, body: NameBody, db: sqlite3.Connection = Depends(get_db)):
+async def rename(speaker_id: str, body: NameBody, db: Db):
     name = valid_name(body.name)
     try:
         await rename_speaker(_cfg(db), speaker_id, name)
@@ -99,7 +106,7 @@ async def rename(speaker_id: str, body: NameBody, db: sqlite3.Connection = Depen
 
 
 @router.delete("/speaker-library/{speaker_id}")
-async def remove(speaker_id: str, db: sqlite3.Connection = Depends(get_db)):
+async def remove(speaker_id: str, db: Db):
     try:
         await delete_speaker(_cfg(db), speaker_id)
     except SttError as e:
@@ -108,7 +115,7 @@ async def remove(speaker_id: str, db: sqlite3.Connection = Depends(get_db)):
 
 
 @router.delete("/speaker-library/{speaker_id}/samples/{sample_id}")
-async def remove_sample(speaker_id: str, sample_id: str, db: sqlite3.Connection = Depends(get_db)):
+async def remove_sample(speaker_id: str, sample_id: str, db: Db):
     try:
         await delete_sample(_cfg(db), speaker_id, sample_id)
     except SttError as e:
@@ -117,7 +124,7 @@ async def remove_sample(speaker_id: str, sample_id: str, db: sqlite3.Connection 
 
 
 @router.get("/speaker-library/{speaker_id}/samples/{sample_id}/audio")
-async def audio(speaker_id: str, sample_id: str, db: sqlite3.Connection = Depends(get_db)):
+async def audio(speaker_id: str, sample_id: str, db: Db):
     try:
         data = await sample_audio(_cfg(db), speaker_id, sample_id)
     except SttError as e:

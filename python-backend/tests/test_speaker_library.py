@@ -1,3 +1,4 @@
+# ruff: noqa: F811 (the tests take the fixtures imported from test_transcription as arguments)
 """The fake STT gateway's speaker library, tested directly (the sidecar tests build on it)."""
 
 import base64
@@ -76,3 +77,10 @@ def test_library_errors_are_readable(client, server):
     configure(client, server)
     server.state.library_down = True
     assert client.get("/speaker-library").status_code == 502
+
+
+def test_ids_are_quoted_in_the_gateway_path(client, server):
+    configure(client, server)
+    r = client.delete("/speaker-library/%2E%2E%2Fx")
+    assert r.status_code != 200
+    assert LIBRARY_ID in server.state.library
