@@ -143,18 +143,19 @@ class Job:
 
 
 async def transcribe_audio(job: Job, ffmpeg: str, source: Path, cfg, batch: BatchSTT,
-                           start: int, end: int) -> tuple[list[SttSegment], float, dict[str, str]]:
+                           start: int, end: int, use_library: bool = True) -> tuple[list[SttSegment], float, dict[str, str]]:
     """Progress from `start` to `end` percent; returns the segments in file time, the duration and
     the library names of the speakers ("Speaker N" -> name)."""
     job.progress("decoding", start, "Converting the audio file...")
     carry, library_names = None, {}  # the carry holds voice vectors: memory only, never logged
-    if cfg.diarize:
+    if cfg.diarize and use_library:
         try:
             configure, library_names = await stt.speaker_library(cfg)
             if configure["known_speakers"]:
                 carry = {"known_speakers": configure["known_speakers"], "embedding_model": configure["embedding_model"]}
-        except (SttError, httpx.HTTPError, ValueError, KeyError) as e:
+        except (SttError, httpx.HTTPError, ValueError, KeyError, AttributeError, TypeError) as e:
             log.warning("Batch: no speaker library (%s)", type(e).__name__)
+    with_library = carry is not None
     with tempfile.TemporaryDirectory(prefix="meetily-stt-") as tmp:
         parts = await split_to_parts(ffmpeg, source, Path(tmp), LIBRARY_OPUS_BITRATE if carry else OPUS_BITRATE)
         duration = parts[-1][1] + parts[-1][2]
@@ -166,7 +167,13 @@ async def transcribe_audio(job: Job, ffmpeg: str, source: Path, cfg, batch: Batc
             job.progress("transcribing", percent, f"Transcribing part {i + 1} of {len(parts)}..."
                          if len(parts) > 1 else "Transcribing...")
             if cfg.diarize and (len(parts) > 1 or carry):  # over 2 hours or a library: the voices go on from part to part
-                found, carry = await batch.transcribe_chunk(path, cfg, carry)
+                try:
+                    found, carry = await batch.transcribe_chunk(path, cfg, carry)
+                except SttError as e:
+                    if i or not with_library or e.kind != "bad_request":
+                        raise
+                    log.warning("Batch: the service refused the speaker library; going on without names")
+                    return await transcribe_audio(job, ffmpeg, source, cfg, batch, start, end, use_library=False)
             else:
                 found = await batch.transcribe_file(path, cfg)
             for s in found:

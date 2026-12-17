@@ -315,10 +315,10 @@ def test_save_to_library_with_the_library_down(client, server, tmp_path):
     assert speaker_names(client, meeting_id) == {"Speaker 1": "Speaker 1", "Speaker 2": "Speaker 2"}
 
 
-def run_import(client, server, tmp_path, diarize=True):
+def run_import(client, server, tmp_path, diarize=True, seconds=25.0):
     configure(client, server, diarize=diarize)
     source = tmp_path / "meeting.wav"
-    tone_wav(source, 25.0)
+    tone_wav(source, seconds)
     job = client.post("/imports", json={"source_path": str(source), "title": "Call"}).json()["job_id"]
     done = job_events(client, job)[-1]
     assert done["type"] == "complete", done
@@ -382,3 +382,30 @@ def test_library_path_uses_16k_parts(client, server, tmp_path, monkeypatch):
     server.state.library = {}
     run_import(client, server, tmp_path)
     assert rates == ["16k", "20k"]
+
+
+@needs_ffmpeg
+def test_import_over_2_hours_with_the_library_keeps_names_in_all_parts(client, server, tmp_path, monkeypatch):
+    monkeypatch.setattr(transcription_jobs, "PART_SECONDS", 20)
+    meeting_id = run_import(client, server, tmp_path, seconds=35.0)  # part 2 (20-35 s) has voice b, then voice a
+    assert server.state.batch_calls == []
+    first, second = server.state.interaction_calls
+    assert first[2] == [f"known:{LIBRARY_ID}"] and f"known:{LIBRARY_ID}" in second[2]
+    rows = transcript(client, meeting_id)
+    assert [r[2] for r in rows if r[1] == "Speaker 1"] and {r[2] for r in rows if r[1] == "Speaker 1"} == {"Anna"}
+    assert len([r for r in rows if r[2] == "Anna"]) >= 2  # Anna speaks in both parts
+
+
+@needs_ffmpeg
+def test_import_with_a_malformed_library_keeps_numbers(client, server, tmp_path):
+    server.state.library_malformed = True
+    meeting_id = run_import(client, server, tmp_path)
+    assert {r[2] for r in transcript(client, meeting_id)} == {"Speaker 1", "Speaker 2"}
+
+
+@needs_ffmpeg
+def test_import_goes_on_without_a_library_the_service_refuses(client, server, tmp_path):
+    server.state.reject_known = True
+    meeting_id = run_import(client, server, tmp_path)
+    assert len(server.state.batch_calls) == 1
+    assert {r[2] for r in transcript(client, meeting_id)} == {"Speaker 1", "Speaker 2"}

@@ -62,6 +62,8 @@ def seed_library(s) -> None:
     s.sample_audio = {"s1": wav_bytes(1.0)}
     s.sample_voice = {"s1": "voice-a"}  # sample id -> fake voice vector (default voice-a)
     s.library_down = False
+    s.library_malformed = False  # GET /v1beta/speakers answers a body of the wrong shape
+    s.reject_known = False  # interactions answer 400 when known_speakers has a speaker without label
     s.library_paths = []  # raw request paths of the DELETE library calls
 
 
@@ -136,6 +138,8 @@ def make_app() -> FastAPI:
         if seconds is None:
             return JSONResponse({"error": {"message": "audio does not decode", "code": "bad_audio"}}, status_code=400)
         known = config.get("known_speakers") or []
+        if s.reject_known and any(not k.get("label") for k in known):
+            return JSONResponse({"error": {"message": "known_speakers refused"}}, status_code=400)
         s.interaction_calls.append((config.get("language_codes"), config.get("speaker_vectors"),
                                     [k.get("label") or f"known:{k['id']}" for k in known], config.get("embedding_model"), seconds))
         first = (len(s.interaction_calls) - 1) % 2
@@ -189,6 +193,8 @@ def make_app() -> FastAPI:
 
     @app.get("/modal/v1beta/speakers")
     async def library(request: Request):
+        if s.library_malformed:
+            return {"speakers": ["x"]}
         return library_error(request) or {"speakers": list(s.library.values())}
 
     @app.post("/modal/v1beta/speakers")
