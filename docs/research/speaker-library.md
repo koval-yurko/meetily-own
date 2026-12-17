@@ -108,8 +108,9 @@ voices Samantha and Daniel, 16 kHz mono).
 
 The service (`https://stt-b.kovalchuk.win`, no path prefix) is not the `gateway.dev` host of the spec. Its
 `/openapi.json` is `stt-a-qwen3-asr-diar 0.1.0`; `setup.gpu` is `mps`, the other `setup` fields and `embedding_model`
-are empty. It has no `/v1beta/uploads`, `/v1beta/files`, `/v1beta/scores`, `/v1/listen` or `/v1/listen/speakers`
-(404). It has `/health`, `/ping`, `/predict`, `/v1/audio/transcriptions`, `/v1beta/interactions` and the speaker routes.
+are empty. It has no `/v1beta/uploads`, `/v1beta/files` or `/v1beta/scores` (404). Live matching was not
+re-checked in this card: a plain HTTP GET to a WebSocket route returns 404, which proves nothing, and live speakers
+with library names shipped in PR #27. It has `/health`, `/ping`, `/predict`, `/v1/audio/transcriptions`, `/v1beta/interactions` and the speaker routes.
 
 1. **Batch matching works with `embedding` kept.** `/known` for 1 speaker with 1 sample (13.4 s of voice A) gave
    `embedding` only (no `uri`) and `embedding_model: ""`. An interaction on a 168 s two-voice file with that list
@@ -123,9 +124,10 @@ are empty. It has no `/v1beta/uploads`, `/v1beta/files`, `/v1beta/scores`, `/v1/
    `GET .../samples/{sid}/audio` gives the WAV bytes (200, `audio/wav`), not a signed URL. The spec flow
    (upload + `file_id` + `start: 0`) is untested.
 3. **Cost: same time.** 11.2 min of 16 kbit/s Opus (1.35 MB): `/v1/audio/transcriptions` (diarize) 44.6 s,
-   `/v1beta/interactions` (base64, accepted, diarization) 45.0 s, ratio 1.01. A 33.6 min file still got `524` after
-   about 126 s on both routes (proxy timeout in front of the service), so 1 hour in 1 request fails on this service
-   for both routes alike.
+   `/v1beta/interactions` (base64, accepted, diarization) 45.0 s, ratio 1.01. A 33.6 min file got `524` after
+   about 126 s on both routes (proxy timeout in front of the service). Only these 2 points were measured. Long
+   requests hit this timeout on this service, so the 2-hour parts are a limit of the protocol, not what this service
+   delivers today.
 
 ## 5. Plan of work (1 PR)
 

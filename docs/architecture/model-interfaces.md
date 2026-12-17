@@ -223,9 +223,13 @@ Import and re-transcription (`transcription_jobs.py`): the sidecar converts the 
 
 A recording over 2 hours with speakers on uses section 3.3, so the labels stay the same in all parts. With speakers on and a library that is not empty, every recording uses section 3.3 too, so the voices are matched to the library. Without speakers, the parts go to this route one by one.
 
+On the target service (`stt-a-qwen3-asr-diar`), long requests hit that proxy timeout (about 126 s, HTTP `524`), so the parts of 2 hours are a limit of the protocol, not what this service delivers today.
+
 Measured on 2026-12-15 (synthetic 40-minute meeting, 5 voices): 1 request gave 5 labels and 99.3 % of the speech time on the right label. The old 10-minute parts gave 20 labels and 29.7 %.
 
 ### 3.3 Chunks of a recording over 2 hours: `POST /v1beta/interactions`
+
+On the target service (`stt-a-qwen3-asr-diar`), long requests hit that proxy timeout (about 126 s, HTTP `524`), so the parts of 2 hours are a limit of the protocol, not what this service delivers today.
 
 The OpenAI route has no option to keep speakers across requests. For a recording over 2 hours with speakers on, the sidecar sends the parts in order to this route (STT-B image `0.2.5` or later; STT-B README, "Long recordings in chunks"):
 
@@ -255,7 +259,7 @@ Speaker library (imports and re-transcriptions with speakers on):
 3. A word of a library voice has the label `known:<id>`. The sidecar numbers it as any other label ("Speaker N") and writes the library name of that label to `meetings.speaker_names`.
 4. When the library is unreachable or malformed, or the service refuses it (`400` on part 1), the job goes on without the library on the normal path. The speakers stay numbers, and only the log has the error kind.
 
-Tested on `stt-a-qwen3-asr-diar` on 2026-12-17 ([research note, section 4](../research/speaker-library.md#4-open-questions-test-on-the-real-gateway-before-the-build)): the `/known` list matched the library voice with similarity 0.963 (the other voice 0.136). The proxy in front of this service cut requests after about 126 s (HTTP `524`). Files of about 25 minutes or more therefore failed on both batch routes (`/v1/audio/transcriptions` and `/v1beta/interactions`). A 33.6-minute file failed; an 11.2-minute file took 45 s.
+Tested on `stt-a-qwen3-asr-diar` on 2026-12-17 ([research note, section 4](../research/speaker-library.md#4-open-questions-test-on-the-real-gateway-before-the-build)): the `/known` list matched the library voice with similarity 0.963 (the other voice 0.136). The proxy in front of this service cut a request after about 126 s (HTTP `524`). Two points were measured: an 11.2-minute file passed in about 45 s, and a 33.6-minute file got HTTP `524` after about 126 s, on both batch routes (`/v1/audio/transcriptions` and `/v1beta/interactions`). Where the limit lies between them was not measured.
 
 Not used by the app: `/predict`, file storage and scoring endpoints (`/v1beta/uploads`, `/v1beta/files`, `/v1beta/scores`).
 
