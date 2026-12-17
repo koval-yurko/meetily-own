@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from 'react';
-import { Loader2, Play, Square, Users } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Loader2, Play, Square, Users } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   Dialog,
@@ -15,11 +15,17 @@ import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { backendFetch, backendResponse, jsonBody } from '@/services/backendService';
 
+interface Chunk {
+  start: number;
+  end: number;
+  text: string;
+}
+
 interface Speaker {
   label: string;
   name: string;
   segments: number;
-  sample: { start: number; end: number } | null;
+  chunks: Chunk[];
 }
 
 interface SpeakersResponse {
@@ -44,7 +50,7 @@ interface Row {
   key: string;
   labels: string[];
   segments: number;
-  sample: Speaker['sample'];
+  chunks: Chunk[];
 }
 
 function rowsOf(speakers: Speaker[]): Row[] {
@@ -55,13 +61,18 @@ function rowsOf(speakers: Speaker[]): Row[] {
     if (row) {
       row.labels.push(s.label);
       row.segments += s.segments;
-      row.sample ??= s.sample;
+      row.chunks.push(...s.chunks);
     } else {
-      rows.set(key, { key, labels: [s.label], segments: s.segments, sample: s.sample });
+      rows.set(key, { key, labels: [s.label], segments: s.segments, chunks: [...s.chunks] });
     }
   }
-  return [...rows.values()];
+  return [...rows.values()].map(row => ({ ...row, chunks: row.chunks.sort((a, b) => a.start - b.start) }));
 }
+
+const clock = (seconds: number) => {
+  const s = Math.floor(seconds);
+  return `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+};
 
 /** Gives names to the speaker labels of a meeting ("Me", "Others", "Speaker N"), with a short audio sample of each. */
 export function NameSpeakersDialog({ open, onOpenChange, meetingId, onChanged }: NameSpeakersDialogProps) {
@@ -69,6 +80,9 @@ export function NameSpeakersDialog({ open, onOpenChange, meetingId, onChanged }:
   const [names, setNames] = useState<Names>({});
   const [saving, setSaving] = useState(false);
   const [playing, setPlaying] = useState<string | null>(null);
+  const [position, setPosition] = useState<Record<string, number>>({}); // row key -> chunk index
+  const [saved, setSaved] = useState<Set<string>>(new Set()); // `${row key}@${chunk start}`, only while the dialog is open
+  const [savingChunk, setSavingChunk] = useState<string | null>(null);
   const audio = useRef<HTMLAudioElement | null>(null);
   const path = `/meetings/${encodeURIComponent(meetingId)}/speakers`;
 
@@ -87,6 +101,8 @@ export function NameSpeakersDialog({ open, onOpenChange, meetingId, onChanged }:
       return;
     }
     setData(null);
+    setPosition({});
+    setSaved(new Set());
     backendFetch<SpeakersResponse>(path)
       .then(result => {
         setData(result);
@@ -102,10 +118,11 @@ export function NameSpeakersDialog({ open, onOpenChange, meetingId, onChanged }:
 
   const play = async (row: Row) => {
     stop();
-    if (!row.sample) return;
+    const chunk = row.chunks[position[row.key] ?? 0];
+    if (!chunk) return;
     setPlaying(row.key);
     try {
-      const { start, end } = row.sample;
+      const { start, end } = chunk;
       const response = await backendResponse(`${path}/clip?start=${start}&end=${end}`, {});
       const player = new Audio(URL.createObjectURL(await response.blob()));
       audio.current = player;
@@ -114,6 +131,24 @@ export function NameSpeakersDialog({ open, onOpenChange, meetingId, onChanged }:
     } catch (error) {
       stop();
       toast.error(`Could not play the sample: ${error instanceof Error ? error.message : error}`);
+    }
+  };
+
+  const saveToLibrary = async (row: Row, chunk: Chunk, name: string) => {
+    const id = `${row.key}@${chunk.start}`;
+    setSavingChunk(id);
+    try {
+      const result = await backendFetch<{ name: string }>(
+        `${path}/library`,
+        jsonBody('POST', { labels: row.labels, start: chunk.start, end: chunk.end, name }),
+      );
+      setNames(prev => ({ ...prev, ...Object.fromEntries(row.labels.map(l => [l, result.name])) }));
+      setSaved(prev => new Set(prev).add(id));
+      toast.success(`Saved to library as ${result.name}`);
+    } catch (error) {
+      toast.error(`Could not save to the library: ${error instanceof Error ? error.message : error}`);
+    } finally {
+      setSavingChunk(null);
     }
   };
 
@@ -155,7 +190,7 @@ export function NameSpeakersDialog({ open, onOpenChange, meetingId, onChanged }:
             Name Speakers
           </DialogTitle>
           <DialogDescription>
-            Play a sample of each speaker and type a name. Several speakers can have the same name.
+            Listen to each speaker's lines, type a name, and save good lines to the speaker library.
           </DialogDescription>
         </DialogHeader>
 
@@ -171,14 +206,23 @@ export function NameSpeakersDialog({ open, onOpenChange, meetingId, onChanged }:
             {rowsOf(data.speakers).map(row => {
               const title = row.labels.join(', ');
               const name = names[row.labels[0]];
+              const typed = name === row.labels[0] ? '' : name ?? '';
+              const index = Math.min(position[row.key] ?? 0, row.chunks.length - 1);
+              const chunk: Chunk | undefined = row.chunks[index];
+              const move = (to: number) => {
+                stop();
+                setPosition(prev => ({ ...prev, [row.key]: to }));
+              };
+              const chunkId = chunk && `${row.key}@${chunk.start}`;
               return (
-                <div key={row.key} className="flex items-center gap-2">
+                <div key={row.key} className="space-y-1">
+                  <div className="flex items-center gap-2">
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
                     className="shrink-0"
-                    disabled={!data.has_audio || !row.sample}
+                    disabled={!data.has_audio || !chunk}
                     onClick={() => (playing === row.key ? stop() : play(row))}
                     title={!data.has_audio ? 'This meeting has no audio file' : playing === row.key ? 'Stop' : 'Play a sample'}
                     aria-label={`${playing === row.key ? 'Stop' : 'Play'} the sample of ${title}`}
@@ -190,7 +234,7 @@ export function NameSpeakersDialog({ open, onOpenChange, meetingId, onChanged }:
                     <p className="text-xs text-gray-500">{row.segments} {row.segments === 1 ? 'line' : 'lines'}</p>
                   </div>
                   <Input
-                    value={name === row.labels[0] ? '' : name ?? ''}
+                    value={typed}
                     placeholder={row.labels[0]}
                     maxLength={100}
                     aria-label={`Name of ${title}`}
@@ -200,9 +244,39 @@ export function NameSpeakersDialog({ open, onOpenChange, meetingId, onChanged }:
                     }}
                   />
                 </div>
+                  {chunk && (
+                    <>
+                      <p className="text-xs text-gray-600 line-clamp-2" title={chunk.text}>{chunk.text}</p>
+                      <div className="flex items-center gap-2">
+                        <Button type="button" variant="outline" size="sm" disabled={index === 0}
+                          onClick={() => move(index - 1)} aria-label={`Previous chunk of ${title}`}>
+                          <ChevronLeft className="h-4 w-4" />
+                        </Button>
+                        <Button type="button" variant="outline" size="sm" disabled={index >= row.chunks.length - 1}
+                          onClick={() => move(index + 1)} aria-label={`Next chunk of ${title}`}>
+                          <ChevronRight className="h-4 w-4" />
+                        </Button>
+                        <p className="text-xs text-gray-500 flex-1">
+                          {`chunk ${index + 1} / ${row.chunks.length} \u00b7 ${clock(chunk.start)} \u00b7 ${(chunk.end - chunk.start).toFixed(1)} s`}
+                        </p>
+                        <Button type="button" variant="outline" size="sm"
+                          disabled={!data.has_audio || !typed.trim() || chunk.end - chunk.start < 1 || row.labels.includes('Others') || savingChunk !== null}
+                          onClick={() => saveToLibrary(row, chunk, typed.trim())}
+                          title={row.labels.includes('Others') ? 'Others cannot be saved to the library' : undefined}
+                          aria-label={`Save the chunk of ${title} to the library`}>
+                          {savingChunk === chunkId && <Loader2 className="h-4 w-4 animate-spin mr-2" />}
+                          {saved.has(chunkId!) ? 'Saved' : 'Save to library'}
+                        </Button>
+                      </div>
+                    </>
+                  )}
+                </div>
               );
             })}
           </div>
+        )}
+        {data && data.speakers.length > 0 && (
+          <p className="text-xs text-gray-500">Saved chunks are uploaded to the transcription service as voice samples.</p>
         )}
 
         <DialogFooter>
