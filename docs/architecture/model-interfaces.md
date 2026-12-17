@@ -8,7 +8,7 @@ The target app runs no models. It uses 2 external services, both chosen by the o
 
 | Service | Used for | API |
 | --- | --- | --- |
-| **STT-B Whisper turbo** (`whisper-large-v3-turbo`, speakers with Pyannote) | Live transcript | WebSocket `wss://<gateway>/modal/v1/listen` (Deepgram-style messages) |
+| **STT-B Whisper turbo** (`whisper-turbo-diar`; earlier `whisper-large-v3-turbo`, speakers with Pyannote) | Live transcript | WebSocket `wss://<gateway>/modal/v1/listen` (Deepgram-style messages) |
 | same service, same gateway and API key | File import, re-transcription, retry after a failure | OpenAI-compatible `POST /v1/audio/transcriptions` |
 | **Own LLM endpoint** (`CLAUDE_OCP_URL`) | Summaries | OpenAI-compatible `POST /v1/chat/completions` |
 
@@ -84,7 +84,7 @@ class SttResult:
 
 @dataclass
 class SttStreamConfig:
-    base_url: str              # STT_BASE_URL (the gateway); the adapter uses wss://<host>/modal/v1/listen
+    base_url: str              # STT_BASE_URL (the gateway); the adapter uses wss://<host>[/<prefix>]/v1/listen
     api_key: str               # STT_STREAM_API_KEY, same key as batch
     language: str | None       # None -> "multi" (auto-detect)
 ```
@@ -92,7 +92,7 @@ class SttStreamConfig:
 ### 2.2 External contract: `GET /v1/listen` (WebSocket)
 
 ```
-wss://stt-b-whisper-turbo-fastapi-727725416031.europe-west1.gateway.dev/modal/v1/listen
+wss://stt-b.kovalchuk.win/v1/listen
     ?language=en|uk|…|multi        # default multi = auto-detect
     &interim_results=true          # false = only finals
     &encoding=linear16             # only value
@@ -392,7 +392,7 @@ Rules:
 | Variable | Used by | Value |
 | --- | --- | --- |
 | `STT_STREAM_API_KEY` | Live STT, batch STT, `/health` | Gateway API key, sent as `Authorization: Bearer` |
-| `STT_BASE_URL` | Live STT, batch STT, `/health` | `https://stt-b-whisper-turbo-fastapi-727725416031.europe-west1.gateway.dev/modal`. Live uses the same host with `wss://` and `/v1/listen` |
+| `STT_BASE_URL` | Live STT, batch STT, `/health` | `https://stt-b.kovalchuk.win` (default; the earlier gateway was `https://stt-b-whisper-turbo-fastapi-727725416031.europe-west1.gateway.dev/modal`). Live uses the same host with `wss://` and `/v1/listen` |
 | `STT_LANGUAGE` | Both STT | Empty for auto-detect (`multi` live), or a code such as `en`, `uk` |
 | `STT_DIARIZE` | Batch STT | `false` (default) or `true` |
 | `CLAUDE_OCP_URL` | LLM | Base URL of the own endpoint, ending with `/v1` |
@@ -413,6 +413,7 @@ Run from the dev Mac with the owner's `.env`. The keys were not printed.
 | STT `POST /v1/audio/transcriptions`, 4.9 s synthetic English speech (`say`), 16 kHz mono WAV, `verbose_json`, `language=en` | `200` in 2.6 s (warm). Text exactly as spoken; 2 segments `0.0–2.8 s` and `3.14–4.58 s`; `language` `en`; `duration` 4.917 |
 | STT `/v1/listen` WebSocket on the gateway, `Authorization: Bearer $STT_STREAM_API_KEY`, `language=en`, the same 4.9 s speech sent in real time as 100 ms PCM16 frames | Connected in 0.7 s (warm), `Status ready` at once. Partials at 1.9, 3.2 and 4.4 s after the audio start; the final ("…ship on Friday.", `confidence` 1.0, `language` `en`, `start` 0.0, `duration` 4.917) 0.6 s after `Finalize`. `Metadata` after `CloseStream`, close code `1000` |
 | Batch and `/health` on the new gateway host | `200` (batch 1.7 s for the 4.9 s file) |
+| New default host `https://stt-b.kovalchuk.win` (2026-12-16, Bearer key) | `/health`, batch (with and without `diarize`), `/v1beta/interactions` and live `/v1/listen` and `/v1/listen/speakers` give correct text and speakers. `/v1beta/speakers` gives `404`: live speakers stay numbers, with no library names |
 | The old gateway host `…9ab8x8pr.ew.gateway.dev` | Batch and `/health` worked; `/v1/listen` gives `404`. Use only the new host from the spec |
 | LLM `GET {CLAUDE_OCP_URL}/models` with Bearer | `200`, Claude model list |
 | LLM `POST {CLAUDE_OCP_URL}/chat/completions`, `claude-haiku-5-5` | `200`, answer text, `finish_reason` `stop`, `usage` all 0 |
