@@ -350,3 +350,16 @@ def test_merge_library_keys_a_carry_entry_without_id_by_its_label():
     merged = merge_library(carry, library)
     assert merged["known_speakers"] == [{"label": "spk_1"}, {"id": "a"}, {"id": "b"}] and merged["embedding_model"] == "m"
     assert merge_library(merged, library) == merged
+
+
+def test_merge_library_ignores_entries_without_id_or_label():
+    from meetily_backend.transcription_jobs import merge_library
+    # a carry entry with neither id nor label must not block a library voice; a library entry without id is never added
+    carry = {"embedding_model": "m", "known_speakers": [{"samples": []}, {"id": None, "label": "spk_2"}]}
+    library = [{"samples": []}, {"id": "a"}]
+    merged = merge_library(carry, library)
+    assert merged["known_speakers"] == [{"samples": []}, {"id": None, "label": "spk_2"}, {"id": "a"}]
+    assert merge_library(merged, library) == merged
+    # without an id-less carry entry, an id-less library entry is still never added
+    plain = {"embedding_model": "m", "known_speakers": [{"label": "spk_1"}]}
+    assert merge_library(plain, library)["known_speakers"] == [{"label": "spk_1"}, {"id": "a"}]

@@ -143,9 +143,10 @@ class Job:
 
 
 def merge_library(carry: dict, library: list[dict]) -> dict:
-    """The carry plus the library voices it lacks; an entry without id counts by its label."""
-    have = {k.get("id", k.get("label")) for k in carry["known_speakers"]}
-    return {**carry, "known_speakers": carry["known_speakers"] + [k for k in library if k.get("id") not in have]}
+    """The carry plus the library voices it lacks. A carry entry counts by its id, else its label;
+    an entry with neither blocks nothing. A library entry without id is never added."""
+    have = {k.get("id") or k.get("label") for k in carry["known_speakers"]} - {None}
+    return {**carry, "known_speakers": carry["known_speakers"] + [k for k in library if k.get("id") and k["id"] not in have]}
 
 
 async def transcribe_audio(job: Job, ffmpeg: str, source: Path, cfg, batch: BatchSTT,
