@@ -62,6 +62,7 @@ def seed_library(s) -> None:
     s.sample_audio = {"s1": wav_bytes(1.0)}
     s.sample_voice = {"s1": "voice-a"}  # sample id -> fake voice vector (default voice-a)
     s.library_down = False
+    s.library_paths = []  # raw request paths of the DELETE library calls
 
 
 def make_app() -> FastAPI:
@@ -159,6 +160,12 @@ def make_app() -> FastAPI:
         return {"id": "fake", "status": "completed", "output_text": text, "audio_seconds": seconds,
                 "steps": [{"type": "model_output", "content": [{"type": "text", "text": text, "annotations": words}]}],
                 "speakers": speakers, "setup": {"diarization": "fake-embedding"}}
+
+    @app.middleware("http")
+    async def record_library_deletes(request: Request, call_next):
+        if request.method == "DELETE" and "/v1beta/speakers/" in request.url.path:
+            s.library_paths.append(request.scope["raw_path"].decode())
+        return await call_next(request)
 
     def library_error(request: Request):
         if request.headers.get("x-api-key") != GOOD_KEY:

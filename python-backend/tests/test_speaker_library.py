@@ -1,14 +1,17 @@
 # ruff: noqa: F811 (the tests take the fixtures imported from test_transcription as arguments)
 """The fake STT gateway's speaker library, tested directly (the sidecar tests build on it)."""
 
+import asyncio
 import base64
 
 import httpx
+import pytest
 from fakes.fake_stt_server import GOOD_KEY, LIBRARY_ID, wav_bytes
 from test_speakers import configure
 from test_transcription import client, reset, server  # noqa: F401 (fixtures)
 
-from meetily_backend.stt import MESSAGES
+from meetily_backend import speaker_library
+from meetily_backend.stt import MESSAGES, SttConfig, SttError
 
 KEY = {"x-api-key": GOOD_KEY}
 
@@ -79,8 +82,9 @@ def test_library_errors_are_readable(client, server):
     assert client.get("/speaker-library").status_code == 502
 
 
-def test_ids_are_quoted_in_the_gateway_path(client, server):
-    configure(client, server)
-    r = client.delete("/speaker-library/%2E%2E%2Fx")
-    assert r.status_code != 200
+def test_ids_are_quoted_in_the_gateway_path(server):
+    cfg = SttConfig(base_url=server.url, api_key=GOOD_KEY)
+    with pytest.raises(SttError):
+        asyncio.run(speaker_library.delete_speaker(cfg, "a/b"))
+    assert server.state.library_paths[-1].endswith("/v1beta/speakers/a%2Fb")
     assert LIBRARY_ID in server.state.library
