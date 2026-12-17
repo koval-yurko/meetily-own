@@ -19,7 +19,7 @@ export function SpeakerLibrarySettings() {
   const [speakers, setSpeakers] = useState<LibrarySpeaker[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
-  const [confirm, setConfirm] = useState<{ text: string; run: () => Promise<unknown> } | null>(null);
+  const [confirm, setConfirm] = useState<{ text: string; run: () => Promise<unknown>; failure: string } | null>(null);
   const [playing, setPlaying] = useState<string | null>(null);
   const audio = useRef<HTMLAudioElement | null>(null);
   const request = useRef(0); // bumped by stop(): a clip still loading must not start
@@ -64,26 +64,30 @@ export function SpeakerLibrarySettings() {
     }
   };
 
+  /** Runs a write, reloads the list, and reports failure with a toast. Returns whether it worked. */
   const run = async (action: () => Promise<unknown>, failure: string) => {
     try {
       await action();
-      await load();
     } catch (error) {
       toast.error(`${failure}: ${messageOf(error)}`);
+      return false;
     }
+    await load();
+    return true;
   };
 
   const saveRename = async () => {
     const target = renaming!;
-    setRenaming(null);
-    await run(() => backendFetch(base(target.id), jsonBody('PUT', { name: target.name.trim() })), 'Could not rename the speaker');
+    if (await run(() => backendFetch(base(target.id), jsonBody('PUT', { name: target.name.trim() })), 'Could not rename the speaker')) {
+      setRenaming(null);
+    }
   };
 
   const confirmed = async () => {
     const pending = confirm!;
     setConfirm(null);
     stop();
-    await run(pending.run, 'Could not delete');
+    await run(pending.run, pending.failure);
   };
 
   if (loadError) {
@@ -113,6 +117,7 @@ export function SpeakerLibrarySettings() {
                   value={renaming.name}
                   aria-label={`New name of ${speaker.name}`}
                   onChange={e => setRenaming({ id: speaker.id, name: e.target.value })}
+                  onKeyDown={e => { if (e.key === 'Enter' && nameOk) saveRename(); }}
                 />
                 <Button size="sm" disabled={!nameOk} onClick={saveRename}>Save</Button>
                 <Button size="sm" variant="outline" onClick={() => setRenaming(null)}>Cancel</Button>
@@ -130,6 +135,7 @@ export function SpeakerLibrarySettings() {
                   onClick={() => setConfirm({
                     text: `Delete ${speaker.name} and all samples from the speaker library?`,
                     run: () => backendFetch(base(speaker.id), { method: 'DELETE' }),
+                    failure: 'Could not delete',
                   })}>
                   <Trash2 className="h-4 w-4" />
                 </Button>
@@ -148,6 +154,7 @@ export function SpeakerLibrarySettings() {
                 onClick={() => setConfirm({
                   text: `Remove this sample from ${speaker.name}?`,
                   run: () => backendFetch(`${base(speaker.id)}/samples/${encodeURIComponent(sample.id)}`, { method: 'DELETE' }),
+                  failure: 'Could not remove the sample',
                 })}>
                 <Trash2 className="h-4 w-4" />
               </Button>

@@ -13,12 +13,14 @@ const library = () => ({
 });
 let listing: () => unknown = library;
 let listFails = 0;
+let writeFails = false;
 const calls: { path: string; init?: RequestInit }[] = [];
 const clipGates: Promise<void>[] = [];
 mock.module('../../src/services/backendService', () => ({
   backendFetch: async (path: string, init?: RequestInit) => {
     calls.push({ path, init });
     if (!init && listFails > 0) { listFails--; throw new Error('The transcription service refused the API key. Check the API key in Settings.'); }
+    if (init && writeFails) throw new Error('boom');
     return init ? {} : listing();
   },
   backendResponse: async (path: string) => { calls.push({ path }); await clipGates.shift(); return new Response(new Blob(['RIFF'])); },
@@ -36,12 +38,13 @@ globalThis.Audio = class {
 } as unknown as typeof Audio;
 let urls = 0;
 URL.createObjectURL = () => `blob:${++urls}`;
-URL.revokeObjectURL = () => {};
+const revoked: string[] = [];
+URL.revokeObjectURL = (url: string) => { revoked.push(url); };
 
 const { SpeakerLibrarySettings } = await import('../../src/components/SpeakerLibrarySettings');
 
 let renderer: ReactTestRenderer | undefined;
-beforeEach(() => { listing = library; listFails = 0; });
+beforeEach(() => { listing = library; listFails = 0; writeFails = false; revoked.length = 0; error.mockClear(); });
 afterEach(async () => {
   if (renderer) await act(async () => renderer!.unmount());
   renderer = undefined; calls.length = 0; played.length = 0; urls = 0; clipGates.length = 0;
@@ -125,4 +128,65 @@ test('empty library shows the hint', async () => {
   listing = () => ({ speakers: [] });
   await mount();
   expect(text()).toContain('Add speakers from a meeting: Name Speakers → Save to library.');
+});
+
+test('a failed rename keeps the field and the typed name, and shows a toast', async () => {
+  await mount();
+  writeFails = true;
+  await act(async () => byLabel('Rename Anna').props.onClick());
+  const field = () => renderer!.root.find(n => n.type === 'input');
+  await act(async () => field().props.onChange({ target: { value: 'Anna K' } }));
+  await act(async () => { await byText('Save').props.onClick(); });
+  expect(field().props.value).toBe('Anna K');
+  expect(error.mock.calls[0][0]).toBe('Could not rename the speaker: boom');
+});
+
+test('Enter in the rename field saves only a valid name', async () => {
+  await mount();
+  await act(async () => byLabel('Rename Anna').props.onClick());
+  const field = () => renderer!.root.find(n => n.type === 'input');
+  await act(async () => field().props.onChange({ target: { value: ' ' } }));
+  await act(async () => { await field().props.onKeyDown({ key: 'Enter' }); });
+  expect(writes()).toEqual([]);
+  await act(async () => field().props.onChange({ target: { value: 'Anna K' } }));
+  await act(async () => { await field().props.onKeyDown({ key: 'Enter' }); });
+  expect(writes()).toEqual(['PUT /speaker-library/a%201']);
+});
+
+test('failed removals say what failed', async () => {
+  await mount();
+  writeFails = true;
+  await act(async () => byLabel('Remove sample 1 of Anna').props.onClick());
+  await act(async () => { await byText('Delete').props.onClick(); });
+  expect(error.mock.calls[0][0]).toBe('Could not remove the sample: boom');
+  await act(async () => byLabel('Delete Anna').props.onClick());
+  await act(async () => { await byText('Delete').props.onClick(); });
+  expect(error.mock.calls[1][0]).toBe('Could not delete: boom');
+});
+
+test('Stop during a pending fetch plays nothing; Stop revokes a played URL', async () => {
+  await mount();
+  let release!: () => void;
+  clipGates.push(new Promise(r => { release = r; }));
+  await act(async () => { byLabel('Play sample 1 of Anna').props.onClick(); });
+  await act(async () => { byLabel('Stop sample 1 of Anna').props.onClick(); });
+  await act(async () => release());
+  expect(played).toEqual([]);
+  expect(urls).toBe(0);
+
+  await act(async () => { byLabel('Play sample 1 of Anna').props.onClick(); });
+  expect(played).toEqual(['blob:1']);
+  await act(async () => { byLabel('Stop sample 1 of Anna').props.onClick(); });
+  expect(revoked).toEqual(['blob:1']);
+});
+
+test('unmount during a pending fetch plays nothing', async () => {
+  await mount();
+  let release!: () => void;
+  clipGates.push(new Promise(r => { release = r; }));
+  await act(async () => { byLabel('Play sample 1 of Anna').props.onClick(); });
+  await act(async () => renderer!.unmount());
+  renderer = undefined;
+  await act(async () => release());
+  expect(played).toEqual([]);
 });
