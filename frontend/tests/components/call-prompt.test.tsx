@@ -133,3 +133,16 @@ test('enter in the end name field saves', async () => {
   await enter(root.findByType('input'));
   expect(calls).toEqual(['rename m1 Weekly sync', 'invoke call_prompt_close_end']);
 });
+
+test('stop card sends each choice', async () => {
+  const root = await render(<CallPrompt mode="stop" />);
+  expect(text(root.findByType('span'))).toBe('The call ended. Stop recording?');
+  await press(button(root, 'Stop'));
+  await press(button(root, 'Keep going'));
+  await press(button(root, 'Close'));
+  expect(calls).toEqual([
+    'invoke call_prompt_stop_ask {"choice":"stop"}',
+    'invoke call_prompt_stop_ask {"choice":"keep"}',
+    'invoke call_prompt_stop_ask {"choice":"close"}',
+  ]);
+});

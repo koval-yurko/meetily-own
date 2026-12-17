@@ -897,6 +897,9 @@ impl AudioPipeline {
         // STEP 3: Send mixed audio for transcription (VAD + Whisper)
         match self.vad_processor.process_audio(&mixed_with_gain) {
             Ok(speech_segments) => {
+                if !speech_segments.is_empty() || self.vad_processor.in_speech() {
+                    super::speech_clock::mark();
+                }
                 for segment in speech_segments {
                     let duration_ms = segment.end_timestamp_ms - segment.start_timestamp_ms;
                     if segment.samples.len() >= 800 {

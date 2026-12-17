@@ -18,6 +18,7 @@ function CallPromptContent() {
       />
     );
   }
+  if (params.get('mode') === 'stop') return <CallPrompt mode="stop" />;
   return <CallPrompt mode="start" name={params.get('name') ?? ''} />;
 }
 

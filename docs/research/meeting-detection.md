@@ -13,7 +13,7 @@ Detect a call when a known app uses the microphone, ask the user to record it, a
 | Question | Decision |
 | --- | --- |
 | Record automatically or ask? | Ask. A small always-on-top start window shows the meeting name (a pencil button edits it), "Cancel" and "Start". |
-| Stop when the call ends? | Yes, for recordings that the detector started. A manual recording is not stopped. |
+| Stop when the call ends? | Yes, for recordings that the detector started, after the call ends and 60 s without speech. A manual recording is not stopped: a "Stop recording?" panel asks (2026-12-17, [Yogurt comparison](yogurt-comparison.md) section 5). |
 | Browser call names (Google Meet, Teams, Zoom web) in the first version? | Yes. |
 | Watched apps in the first version? | Zoom, Teams, Chrome, Safari (tested) and Slack (not tested). No FaceTime or WhatsApp. Decision 2026-12-13. |
 | Browser call names need the Automation permission. Keep them? | Yes (decision 2026-12-13). Detection works without the permission; a refusal only changes the title to "Google Chrome call" or "Safari call". |

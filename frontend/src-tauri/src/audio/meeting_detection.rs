@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 pub const START_AFTER: Duration = Duration::from_secs(2);
 /// A call ends this long after the app stops using the microphone.
 pub const END_AFTER: Duration = Duration::from_secs(8);
+/// An app back on the microphone within this time after its call ended is the same call (a mute in Zoom).
+pub const NEW_CALL_AFTER: Duration = Duration::from_secs(120);
 
 /// One Core Audio client process at one poll.
 #[derive(Debug, Clone)]
@@ -21,7 +23,8 @@ pub struct ProcSample {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CallEvent {
-    Started { app_bundle: String, app_name: &'static str },
+    /// `resumed`: the app's call ended less than NEW_CALL_AFTER ago, so this is the same call coming back.
+    Started { app_bundle: String, app_name: &'static str, resumed: bool },
     Ended { app_bundle: String },
 }
 
@@ -102,11 +105,13 @@ enum CallState {
 pub struct CallDetector {
     own_pid: i32,
     calls: std::collections::HashMap<&'static str, CallState>,
+    /// When each app's last call ended.
+    ended_at: std::collections::HashMap<&'static str, Instant>,
 }
 
 impl CallDetector {
     pub fn new(own_pid: i32) -> Self {
-        Self { own_pid, calls: Default::default() }
+        Self { own_pid, calls: Default::default(), ended_at: Default::default() }
     }
 
     pub fn tick(&mut self, now: Instant, samples: &[ProcSample]) -> Vec<CallEvent> {
@@ -131,6 +136,7 @@ impl CallDetector {
                         *last_alive = now;
                     } else if now.duration_since(*last_alive) >= END_AFTER {
                         self.calls.remove(rule.bundle);
+                        self.ended_at.insert(rule.bundle, now);
                         events.push(CallEvent::Ended { app_bundle: rule.bundle.into() });
                     }
                 }
@@ -140,7 +146,11 @@ impl CallDetector {
                     } else if now.duration_since(*since) >= START_AFTER {
                         let mic_pids = procs.iter().filter(|s| s.input).map(|s| s.pid).collect();
                         self.calls.insert(rule.bundle, CallState::Active { last_alive: now, mic_pids });
-                        events.push(CallEvent::Started { app_bundle: rule.bundle.into(), app_name: rule.name });
+                        let resumed = self
+                            .ended_at
+                            .remove(rule.bundle)
+                            .is_some_and(|at| now.duration_since(at) < NEW_CALL_AFTER);
+                        events.push(CallEvent::Started { app_bundle: rule.bundle.into(), app_name: rule.name, resumed });
                     }
                 }
                 None => {
@@ -175,7 +185,7 @@ mod tests {
     }
 
     fn started(app: &str, name: &'static str) -> CallEvent {
-        CallEvent::Started { app_bundle: app.into(), app_name: name }
+        CallEvent::Started { app_bundle: app.into(), app_name: name, resumed: false }
     }
 
     fn ended(app: &str) -> CallEvent {
@@ -218,6 +228,29 @@ mod tests {
         // Last input at 10 s; the end is reported at 18 s, not before.
         assert_eq!(run(&mut d, t0, 11, 17, &[]), vec![]);
         assert_eq!(run(&mut d, t0, 18, 20, &[]), vec![(18, ended(ZOOM))]);
+    }
+
+    #[test]
+    fn mic_back_within_two_minutes_is_the_same_call() {
+        let (mut d, t0) = (CallDetector::new(OWN_PID), Instant::now());
+        let zoom = [p(10, ZOOM, true, true)];
+        run(&mut d, t0, 0, 10, &zoom);
+        // A 60 s mute: Zoom releases the microphone, the call ends at 18 s, then the user unmutes at 70 s.
+        assert_eq!(run(&mut d, t0, 11, 69, &[]), vec![(18, ended(ZOOM))]);
+        let resumed = CallEvent::Started { app_bundle: ZOOM.into(), app_name: "Zoom", resumed: true };
+        assert_eq!(run(&mut d, t0, 70, 72, &zoom), vec![(72, resumed)]);
+    }
+
+    #[test]
+    fn mic_back_after_two_minutes_is_a_new_call() {
+        let (mut d, t0) = (CallDetector::new(OWN_PID), Instant::now());
+        let zoom = [p(10, ZOOM, true, true)];
+        run(&mut d, t0, 0, 10, &zoom);
+        assert_eq!(run(&mut d, t0, 11, 137, &[]), vec![(18, ended(ZOOM))]);
+        // Ended at 18 s; the new call starts at 138 + 2 = 140 s, 122 s later.
+        assert_eq!(run(&mut d, t0, 138, 140, &zoom), vec![(140, started(ZOOM, "Zoom"))]);
+        // And only once: the next end and start count from this call.
+        assert_eq!(run(&mut d, t0, 141, 200, &zoom), vec![]);
     }
 
     #[test]

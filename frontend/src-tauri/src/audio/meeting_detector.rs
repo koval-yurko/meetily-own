@@ -122,6 +122,7 @@ fn read_samples() -> Vec<ProcSample> {
 pub fn spawn_meeting_detector<R: Runtime>(
     app: AppHandle<R>,
     on_event: impl Fn(&AppHandle<R>, CallEvent, String) + Send + 'static,
+    on_tick: impl Fn(&AppHandle<R>) + Send + 'static,
 ) {
     std::thread::spawn(move || {
         let own_pid = std::process::id() as i32;
@@ -130,6 +131,7 @@ pub fn spawn_meeting_detector<R: Runtime>(
         loop {
             std::thread::sleep(Duration::from_secs(1));
             let events = detector.tick(Instant::now(), &read_samples());
+            on_tick(&app);
             if events.is_empty() {
                 continue;
             }

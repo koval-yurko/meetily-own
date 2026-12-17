@@ -9,6 +9,7 @@ import { storageService } from '@/services/storageService';
 
 export type CallPromptProps =
   | { mode: 'start'; name: string }
+  | { mode: 'stop' }
   | { mode: 'end'; meetingId: string | null; folderPath: string | null; title: string; error: string | null };
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -19,9 +20,30 @@ const onEnter = (action: () => unknown) => (e: React.KeyboardEvent) => {
   }
 };
 
-/** The meeting-detection panels: ask to record a detected call, then keep or discard the saved meeting. */
+/** The meeting-detection panels: ask to record a detected call, ask to stop a manual recording whose call
+ * ended, then keep or discard the saved meeting. */
 export default function CallPrompt(props: CallPromptProps) {
-  return props.mode === 'start' ? <StartPrompt name={props.name} /> : <EndPrompt {...props} />;
+  if (props.mode === 'start') return <StartPrompt name={props.name} />;
+  if (props.mode === 'stop') return <StopPrompt />;
+  return <EndPrompt {...props} />;
+}
+
+function StopPrompt() {
+  const choose = (choice: 'stop' | 'keep' | 'close') => invoke('call_prompt_stop_ask', { choice });
+  return (
+    <div className="flex h-screen flex-col justify-between bg-white p-3 text-sm">
+      <div className="flex items-center justify-between">
+        <span>The call ended. Stop recording?</span>
+        <Button variant="ghost" size="icon" className="h-6 w-6" aria-label="Close" onClick={() => choose('close')}>
+          <X />
+        </Button>
+      </div>
+      <div className="flex justify-end gap-2">
+        <Button variant="outline" size="sm" onClick={() => choose('keep')}>Keep going</Button>
+        <Button size="sm" onClick={() => choose('stop')}>Stop</Button>
+      </div>
+    </div>
+  );
 }
 
 function StartPrompt({ name: initialName }: { name: string }) {

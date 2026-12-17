@@ -9,6 +9,7 @@ use tauri::{AppHandle, Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindo
 use tauri_nspanel::{tauri_panel, CollectionBehavior, ManagerExt, PanelLevel, StyleMask, WebviewWindowExt};
 
 const END: &str = "call-end";
+const STOP_ASK: &str = "call-stop-ask";
 /// A recording stopped because its call ended before it started: give the start time to finish its setup first.
 const STOP_AFTER_START_DELAY: Duration = Duration::from_secs(3);
 
@@ -78,12 +79,20 @@ fn current_start_label<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
 
 /// Spawns the call detector and runs the flow's actions. Call once in `setup`, after `manage(CallFlow)`.
 pub fn start_detection<R: Runtime>(app: &AppHandle<R>) {
-    crate::audio::meeting_detector::spawn_meeting_detector(app.clone(), |app, event: CallEvent, name| {
-        // IS_RECORDING stays true while a stop is still running.
-        let active = tauri::async_runtime::block_on(crate::audio::recording_commands::is_recording());
-        let actions = with_flow(app, |f| f.on_call(&event, active));
-        run_actions(app, actions, &name);
-    });
+    crate::audio::meeting_detector::spawn_meeting_detector(
+        app.clone(),
+        |app, event: CallEvent, name| {
+            // IS_RECORDING stays true while a stop is still running.
+            let active = tauri::async_runtime::block_on(crate::audio::recording_commands::is_recording());
+            let actions = with_flow(app, |f| f.on_call(&event, active));
+            run_actions(app, actions, &name);
+        },
+        |app| {
+            let now = Instant::now();
+            let actions = with_flow(app, |f| f.on_tick(now, crate::audio::speech_clock::silent_for(now)));
+            run_actions(app, actions, "");
+        },
+    );
 }
 
 /// Every recording start (recording_commands.rs): an open start window closes; a start whose call already ended stops.
@@ -107,7 +116,8 @@ pub fn recording_started<R: Runtime>(app: &AppHandle<R>) {
 
 /// Every recording stop and every failed start: the detected recording is over.
 pub fn recording_stopped<R: Runtime>(app: &AppHandle<R>) {
-    with_flow(app, |f| f.on_recording_stopped());
+    let actions = with_flow(app, |f| f.on_recording_stopped());
+    run_actions(app, actions, "");
 }
 
 fn with_flow<R: Runtime, T: Default>(app: &AppHandle<R>, f: impl FnOnce(&mut DetectionFlow) -> T) -> T {
@@ -142,6 +152,11 @@ fn run_actions<R: Runtime>(app: &AppHandle<R>, actions: Vec<FlowAction>, name: &
                     }
                 });
             }
+            FlowAction::ShowStopAsk => {
+                log::info!("Meeting detection: the call of a manual recording ended, asking to stop");
+                open_panel(app, STOP_ASK.to_string(), prompt_url(&[("mode", Some("stop"))]));
+            }
+            FlowAction::CloseStopAsk => close_call_window(app, STOP_ASK),
         }
     }
 }
@@ -314,6 +329,22 @@ fn make_key<R: Runtime>(app: &AppHandle<R>, label: String) {
             panel.make_key_window();
         }
     });
+}
+
+/// The "Stop recording?" card: `choice` is "stop", "keep" (ask again in 5 min) or "close" (no more questions).
+#[tauri::command]
+pub async fn call_prompt_stop_ask<R: Runtime>(app: AppHandle<R>, choice: String) -> Result<(), String> {
+    close_call_window(&app, STOP_ASK);
+    match choice.as_str() {
+        "stop" => {
+            // A manual recording: no end window (auto_stopped stays false); recording_stopped resets the flow.
+            crate::recording_control::stop_recording_and_save(&app, || {}).await?;
+        }
+        "keep" => with_flow(&app, |f| f.on_stop_ask_keep_going(Instant::now())),
+        "close" => with_flow(&app, |f| f.on_stop_ask_closed()),
+        other => return Err(format!("Unknown stop card choice: {other}")),
+    }
+    Ok(())
 }
 
 #[tauri::command]

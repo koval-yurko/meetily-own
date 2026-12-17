@@ -7,9 +7,11 @@ When a watched app (Zoom, Teams, Slack, Chrome, Safari) starts a call, Meetily s
 - `detect-start-window`: the start window opens about 2-4 s after a call starts, top right, 360×110; the call app stays frontmost.
 - `detect-edit-name`: the pencil turns the name into a field; typing goes into it, not into the call app.
 - `detect-start`: Start records through the hidden main window; no Meetily window shows during the call.
-- `detect-end-window`: about 8 s after the call ends the recording stops and saves (`keep_title = 1`), then the end window opens.
+- `detect-end-window`: the call ends 8 s after the app releases the microphone; the recording then stops and saves (`keep_title = 1`) once the recording had 60 s without speech (VAD on microphone and system), then the end window opens. Stay quiet during the test, or the stop comes later.
+- `detect-mute`: the call app back on the microphone within 2 min of its end (a Zoom mute) is the same call: a detected recording does not stop, and a start window cancelled for that call does not open again.
 - `detect-save` / `detect-discard`: Save renames (if changed); Discard deletes the row and the recording folder.
 - `detect-manual`: a manual recording gets no start window and no automatic stop.
+- `detect-stop-ask`: a manual recording during which a watched app had a call: after the call ends and 60 s without speech, a "The call ended. Stop recording?" panel (label `call-stop-ask`) shows Stop, Keep going (asks again after 5 min) and X (no more questions for this recording).
 - `detect-off`: Settings → Recordings → "Detect calls" off: no start window.
 
 ## How to get to it (user POV)
@@ -25,7 +27,7 @@ When a watched app (Zoom, Teams, Slack, Chrome, Safari) starts a call, Meetily s
   - Zoom needs only microphone input to count as a call. Browsers and Slack also need output, so this stand-in does not test them.
 - **Full screen:** a TextEdit document with `AXFullScreen` set through System Events.
 - **Positions (2026-12-14, 1 Retina display 1728×1117 pt):** the panel is at 1348,40 size 360×110. Pencil `1682,66`; Start / Save `1671,121`; Cancel / Discard `1607,121`; the end window name field `1553,91`. The panel content is not in `tree` (it is not the main window): click with `/tmp/sp4_click x y` (a CGEvent click helper) or `click-at`.
-- **Log lines:** `Call started: us.zoom.xos (Zoom call)`, `Meeting detection: asking to record the call in us.zoom.xos`, `Starting recording in the main window (detected: true)`, `Call ended: us.zoom.xos`, `Meeting detection: the call ended, stopping the detected recording`.
+- **Log lines:** `Call started: us.zoom.xos (Zoom call)`, `Meeting detection: asking to record the call in us.zoom.xos`, `Starting recording in the main window (detected: true)`, `Call ended: us.zoom.xos`, `Meeting detection: the call ended, stopping the detected recording`; for a manual recording `Meeting detection: the call of a manual recording ended, asking to stop`.
 - **Side effects:** `$C db "select title,keep_title,folder_path from meetings order by created_at desc limit 1"`; after Discard the row and the folder are gone.
 - **Settings switch:** "Detect calls" is the last `AXCheckBox` on the Recordings tab, below the 700 pt window: enlarge the window (`set size of window 1 of process "meetily-own" to {1100, 900}`) and `click-at` its center. The value is `meeting_detection_enabled` in `recording_preferences.json`. Turn it back on after the test.
 
