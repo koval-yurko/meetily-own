@@ -12,6 +12,7 @@
 
 ## Global Constraints
 
+- Target service (owner decision 2026-12-17, Task 0): the STT service in `.env` (`stt-a-qwen3-asr-diar`). Its library has no `/v1beta/uploads` and no `file_id`: a sample is added by `POST /v1beta/speakers/{id}/samples` with the WAV clip as the raw request body (`content-type: audio/wav`), answer 201 `{"sample": {"id", "speaker_id", "seconds", "created"}}`; `GET .../samples/{sid}/audio` returns the WAV bytes. Listed samples have only `id`, `speaker_id`, `seconds`, `created`. This replaces every uploads / `file_id` / signed-URL step below.
 - Library routes of the gateway take the key as `x-api-key`, never `Authorization: Bearer`.
 - Sample clip: 16 kHz mono WAV, 1–30 s, at most 961 044 bytes; at most 10 samples per speaker; speaker name 1–40 characters after trim.
 - Only the chunk clip leaves the Mac. Never upload the meeting recording to make a sample.
@@ -61,11 +62,11 @@ Throwaway check against the real gateway; nothing of it is committed except the 
 - Test: `python-backend/tests/test_speaker_library.py` (new; only the fake checks of this task)
 
 **Interfaces:**
-- Produces (fake state on `server.state`): `library: dict[str, dict]` (id → `{"id","name","created","samples":[{"id","file_id","file_name","start","end","seconds","created"}]}`), seeded with `LIBRARY_ID` "Anna" with 1 sample whose voice is `"voice-a"`; `uploads: dict[str, bytes]` (upload token → bytes); `library_down: bool` (True: every `/v1beta/speakers*` route answers 503). `reset` restores the seed.
-- Produces (fake routes, all under `/modal`, all need `x-api-key: GOOD_KEY`): `GET /v1beta/speakers`, `POST /v1beta/speakers {name}` (201), `PUT /v1beta/speakers/{id} {name}`, `DELETE /v1beta/speakers/{id}`, `POST /v1beta/speakers/{id}/samples {file_id,start,end,size_bytes}` (201, `{sample, id, upload_url, method:"PUT", headers:{}}`; 400 when the speaker has 10 samples or `size_bytes` > 961044), `DELETE /v1beta/speakers/{id}/samples/{sid}`, `GET /v1beta/speakers/{id}/samples/{sid}/audio` (`{url, mime_type:"audio/wav", expires_in:900}`; the url points to a fake blob route that returns the uploaded bytes), `POST /v1beta/uploads {name,mime_type,size_bytes}` (`{id, upload_url, method:"PUT", headers:{}, file_uri, expires_in}`), `PUT /upload/{token}` (stores bytes), `POST /v1beta/speakers/known` (built from `library`: speakers with samples, each sample `{"id", "embedding": <voice>}`, `embedding_model: "fake-embedding"`).
+- Produces (fake state on `server.state`): `library: dict[str, dict]` (id → `{"id","name","created","samples":[{"id","speaker_id","seconds","created"}]}`), seeded with `LIBRARY_ID` "Anna" with 1 sample whose voice is `"voice-a"`; `sample_audio: dict[str, bytes]` (sample id → WAV bytes, seeded with a short WAV for Anna's sample); `library_down: bool` (True: every `/v1beta/speakers*` route answers 503). `reset` restores the seed.
+- Produces (fake routes, all under `/modal`, all need `x-api-key: GOOD_KEY`): `GET /v1beta/speakers`, `POST /v1beta/speakers {name}` (201), `PUT /v1beta/speakers/{id} {name}`, `DELETE /v1beta/speakers/{id}`, `POST /v1beta/speakers/{id}/samples` with the raw WAV body (201, `{"sample": {"id","speaker_id","seconds","created"}}`, `seconds` from the WAV header; 400 when the speaker has 10 samples, the body is over 961044 bytes or does not decode), `DELETE /v1beta/speakers/{id}/samples/{sid}`, `GET /v1beta/speakers/{id}/samples/{sid}/audio` (the stored WAV bytes, `audio/wav`), `POST /v1beta/speakers/known` (built from `library`: speakers with samples, each sample `{"id", "embedding": <voice>}`, `embedding_model: "fake-embedding"`).
 - `/v1beta/interactions`: a known speaker without `label` gets `known:<id>` (also in the recorded `interaction_calls` labels); the fake voice of a known speaker is its first sample's `embedding`. Library speakers keep the existing turn-taking behavior, so a file of 2 voices with Anna = `"voice-a"` gives `known:<LIBRARY_ID>` for voice a and `spk_1` for voice b.
 
-- [ ] **Step 1: Write the failing tests** in `tests/test_speaker_library.py` against the fake directly with httpx (`server.url`): `test_fake_library_create_sample_upload_and_list` (create "Petro", upload, add sample, PUT bytes, list shows 1 sample with `seconds` = end − start, the audio url returns the bytes); `test_fake_library_refuses_bearer` (Bearer only → 401); `test_fake_interactions_label_library_speakers` (post `known` from `/known` → words of voice a carry `known:11111111-...`).
+- [ ] **Step 1: Write the failing tests** in `tests/test_speaker_library.py` against the fake directly with httpx (`server.url`): `test_fake_library_create_sample_and_list` (create "Petro", POST a 4 s WAV as the sample body, list shows 1 sample with `seconds` = 4, the audio route returns the same bytes); `test_fake_library_refuses_bearer` (Bearer only → 401); `test_fake_interactions_label_library_speakers` (post `known` from `/known` → words of voice a carry `known:11111111-...`).
 - [ ] **Step 2:** Run `cd python-backend && uv run pytest tests/test_speaker_library.py -q`. Expected: FAIL (404 on the new routes).
 - [ ] **Step 3:** Implement the routes and state in the fake. Change the `/known` seed sample embedding from `"AAAA"` to `"voice-a"`.
 - [ ] **Step 4:** Run `uv run pytest -q`. Expected: all pass, including the existing live-speaker tests (the live fake sends SpeakerMatch for `LIBRARY_ID` on its own rule; fix any test that read the old seed).
@@ -88,11 +89,11 @@ Throwaway check against the real gateway; nothing of it is committed except the 
   - `rename_speaker(cfg, speaker_id: str, name: str) -> None`
   - `delete_speaker(cfg, speaker_id: str) -> None`
   - `delete_sample(cfg, speaker_id: str, sample_id: str) -> None`
-  - `sample_audio(cfg, speaker_id: str, sample_id: str) -> bytes` — gets the signed URL, then downloads it (no auth header on the signed URL).
-  - `add_sample(cfg, speaker_id: str, clip: bytes, upload_name: str) -> dict` — `POST /v1beta/uploads` (mime `audio/wav`), PUT the clip with the returned method/headers, `POST .../samples {file_id, start: 0, end: <clip seconds from the WAV header>, size_bytes}`, PUT the clip to the sample URL; returns the `sample` dict.
+  - `sample_audio(cfg, speaker_id: str, sample_id: str) -> bytes` — the WAV bytes of `GET .../audio`.
+  - `add_sample(cfg, speaker_id: str, clip: bytes) -> dict` — `POST .../samples` with the clip as the raw body (`content-type: audio/wav`); returns the `sample` dict.
   - `valid_name(name: str) -> str` — trimmed name, or `HTTPException(400, "A speaker name has 1 to 40 characters.")`.
   - `http_error(e: SttError) -> HTTPException` — `bad_request` → 400, everything else → 502; detail = `str(e)`.
-- Produces (routes): `GET /speaker-library` → `{"speakers": [{"id","name","samples":[{"id","seconds","file_name","created"}]}]}`; `PUT /speaker-library/{id}` `{name}` → `{"ok": true}`; `DELETE /speaker-library/{id}`; `DELETE /speaker-library/{id}/samples/{sid}`; `GET /speaker-library/{id}/samples/{sid}/audio` → `audio/wav` bytes.
+- Produces (routes): `GET /speaker-library` → `{"speakers": [{"id","name","samples":[{"id","seconds","created"}]}]}`; `PUT /speaker-library/{id}` `{name}` → `{"ok": true}`; `DELETE /speaker-library/{id}`; `DELETE /speaker-library/{id}/samples/{sid}`; `GET /speaker-library/{id}/samples/{sid}/audio` → `audio/wav` bytes.
 
 - [ ] **Step 1: Write the failing tests** (use the `client`, `server`, `reset` fixtures from `test_transcription`, and `configure` as in `test_speakers.py`):
   - `test_library_list_rename_delete` — list has "Anna" with 1 sample; rename to "Anna K" → list shows "Anna K"; delete the sample → 0 samples; delete the speaker → empty list.
@@ -119,17 +120,16 @@ Throwaway check against the real gateway; nothing of it is committed except the 
   - `CLIP_MAX_S = 30.0` replaces `SAMPLE_MAX_S` in the clip route.
   - `async def cut_clip(request_app, audio: Path, start: float, seconds: float) -> bytes` — the ffmpeg call moved out of `speaker_clip`; raises `HTTPException(500, "The audio sample could not be cut.")` on failure.
   - `POST /meetings/{id}/speakers/library` body `LibrarySave(labels: list[str], start: float, end: float, name: str)` → `{"speaker_id","sample_id","name"}`.
-  - Upload name: `f"{meeting title} · {h}:{mm:02}:{ss:02}"` of `start`.
 
 - [ ] **Step 1: Write the failing tests** (fake gateway, `@needs_ffmpeg` where audio is cut):
   - `test_speakers_list_their_chunks` — meeting with lines (0–4 s "t0", 6–10 s "t1") of 1 label → `chunks == [{"start":0.0,"end":4.0,"text":"t0"}, {"start":6.0,"end":10.0,"text":"t1"}]`; no `sample` key.
   - Update `test_clip_is_a_short_wav` → `test_clip_is_at_most_30_s`: a 40 s recording, `start=1, end=39` → body length ≤ `44 + 16000*2*30 + 1024`. Remove `test_sample_is_4_to_8_seconds_of_the_speaker`.
-  - `test_save_to_library_makes_a_new_speaker` — labels `["Speaker 2"]`, chunk 6–10, name "Petro" → 200; fake library has "Petro" with 1 sample of ≈ 4 s; the upload name starts with the meeting title; `GET /meetings/{id}/speakers` shows name "Petro" for "Speaker 2"; other names of the meeting are unchanged.
+  - `test_save_to_library_makes_a_new_speaker` — labels `["Speaker 2"]`, chunk 6–10, name "Petro" → 200; fake library has "Petro" with 1 sample of ≈ 4 s; `GET /meetings/{id}/speakers` shows name "Petro" for "Speaker 2"; other names of the meeting are unchanged.
   - `test_save_to_library_matches_the_name_without_case_and_spaces` — name `" anna "` → the sample goes to `LIBRARY_ID` (now 2 samples); no new speaker.
   - `test_save_to_library_keeps_the_first_30_s` — a 40 s line → the sample has `seconds` = 30.
-  - `test_save_to_library_refuses_a_chunk_outside_the_labels` — start/end of a line of another label, an unknown label, and `end - start < 1` → 400; `server.state.uploads` stays empty.
+  - `test_save_to_library_refuses_a_chunk_outside_the_labels` — start/end of a line of another label, an unknown label, and `end - start < 1` → 400; no sample is added to the fake library.
   - `test_save_to_library_refuses_without_audio` → 404 "This meeting has no audio file".
-  - `test_save_to_library_reports_the_10_sample_limit` — Anna with 10 samples → 400 whose detail names "Anna" and "Settings → Speakers"; no upload made.
+  - `test_save_to_library_reports_the_10_sample_limit` — Anna with 10 samples → 400 whose detail names "Anna" and "Settings → Speakers"; no sample added.
   - `test_save_to_library_with_the_library_down` → 502; the meeting names are unchanged.
 - [ ] **Step 2:** Run `uv run pytest tests/test_speakers.py -q`. Expected: the new tests FAIL.
 - [ ] **Step 3:** Implement. Order inside the route: validate (labels exist; `valid_name`; audio exists; the chunk lies inside a line of 1 of the labels; length ≥ 1 s) → `list_speakers` → pick the first speaker whose `name.strip().casefold()` equals the name's → if it has 10 samples raise `HTTPException(400, f"{name} already has 10 samples. Remove one in Settings → Speakers.")` → `cut_clip(min(end - start, 30))` → `create_speaker` when none matched → `add_sample` → merge `{label: name for label in labels}` into `meetings.speaker_names` in 1 transaction. Map `SttError` with `http_error`.
@@ -201,7 +201,7 @@ Throwaway check against the real gateway; nothing of it is committed except the 
 - Produces: `export function SpeakerLibrarySettings(): JSX.Element`.
 
 - [ ] **Step 1: Write the failing tests** (mock `backendService` and `sonner` as the dialog test does):
-  - `lists speakers and their samples` — "Anna · 2 samples", each sample row shows `9.2 s` and its `file_name`.
+  - `lists speakers and their samples` — "Anna · 2 samples", each sample row shows `9.2 s` and its added date.
   - `plays a sample` — Play → `backendResponse('/speaker-library/<id>/samples/<sid>/audio')`, `Audio.play` called with a `blob:` URL.
   - `renames a speaker` — Rename, type "Anna K", Save → PUT body `{name:"Anna K"}`, list reloads; an empty or 41-char name keeps Save disabled.
   - `deletes a speaker and removes a sample after confirmation` — DELETE paths called only after Confirm; Cancel sends nothing.

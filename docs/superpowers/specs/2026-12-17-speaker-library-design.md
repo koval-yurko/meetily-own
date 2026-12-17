@@ -3,6 +3,15 @@
 Date: 2026-12-17. Card "Speakers library". Background, the STT library API and the open technical questions:
 [docs/research/speaker-library.md](../../research/speaker-library.md).
 
+## Amendment 2026-12-17 (after the gateway check, owner decision)
+
+The app targets the STT service in `.env` (`stt-a-qwen3-asr-diar`). Its library differs from the published STT-B
+spec: no `/v1beta/uploads` and no `file_id`; a sample is the WAV clip sent as the raw body of
+`POST /v1beta/speakers/{id}/samples`; `GET .../samples/{sid}/audio` returns the WAV bytes; a listed sample has only
+`id`, `speaker_id`, `seconds`, `created`. Batch matching with the `/known` list works unchanged (similarity 0.963
+for the right voice). Settings therefore shows a sample's length and date, not its meeting. The text below is
+updated where it named uploads.
+
 ## Intent
 
 The owner records and imports meetings with the same people again and again. Today each meeting shows
@@ -41,7 +50,6 @@ and re-transcriptions. The owner fills the library after a meeting, from its tra
 - STT library routes (spec in the research note): key as `x-api-key`; a sample is a 16 kHz mono WAV clip of
   1–30 s and at most 961 044 bytes; at most 10 samples per speaker; a name has 1–40 characters; signed URLs
   last 15 minutes.
-- A sample needs a `file_id` from `POST /v1beta/uploads` (research note, open question 2).
 - Batch matching uses `POST /v1beta/interactions` with `known_speakers`. The embedding model must fit
   (research note, open question 1). Both open questions are tested on the real gateway before the build of the
   affected part.
@@ -72,11 +80,11 @@ New module `speaker_library.py` with a router; HTTP calls to the gateway live ne
 
 | Sidecar route | Gateway calls |
 | --- | --- |
-| `GET /speaker-library` | `GET /v1beta/speakers` → `{speakers: [{id, name, samples: [{id, seconds, file_name, created}]}]}` |
+| `GET /speaker-library` | `GET /v1beta/speakers` → `{speakers: [{id, name, samples: [{id, seconds, created}]}]}` |
 | `PUT /speaker-library/{id}` `{name}` | `PUT /v1beta/speakers/{id}` |
 | `DELETE /speaker-library/{id}` | `DELETE /v1beta/speakers/{id}` |
 | `DELETE /speaker-library/{id}/samples/{sid}` | `DELETE /v1beta/speakers/{id}/samples/{sid}` |
-| `GET /speaker-library/{id}/samples/{sid}/audio` | `GET .../audio` → download the signed URL → return the WAV bytes |
+| `GET /speaker-library/{id}/samples/{sid}/audio` | `GET .../audio` → return the WAV bytes |
 | `POST /meetings/{mid}/speakers/library` `{labels, start, end, name}` | see "Save to library" |
 
 `GET /meetings/{mid}/speakers` gets a `chunks` list per label: `[{start, end, text}]`, in time order, only
@@ -93,11 +101,8 @@ plays.
 3. Find the library speaker whose name equals `name` (case-insensitive, trimmed; the first in the list when
    several match). None: `POST /v1beta/speakers {name}`. A speaker with 10 samples gives a clear error
    ("Anna already has 10 samples; remove one in Settings → Speakers").
-4. `POST /v1beta/uploads {name, mime_type: "audio/wav", size_bytes}`; PUT the clip to the signed URL with the
-   given method and headers. The upload name is `<meeting title> · <h:mm:ss of the chunk start>`, so Settings can
-   show where a sample came from.
-5. `POST /v1beta/speakers/{id}/samples {file_id, start: 0, end: <clip length>, size_bytes}`; PUT the clip to
-   the returned URL.
+4. `POST /v1beta/speakers/{id}/samples` with the clip as the raw body (`content-type: audio/wav`).
+5. (removed: no second upload on this service)
 6. Set the meeting name of the labels to `name`: the server merges these labels into `meetings.speaker_names`
    and keeps the other names (my call; not the replace-all write of `PUT /meetings/{mid}/speakers`). The request
    carries all labels of the dialog row (`labels: [...]` instead of `label`), and all of them get the name.
@@ -158,8 +163,8 @@ Speaker 2   [ Anna           ]                         12 lines
 
 ```
 Anna        3 samples                  [Rename] [Delete]
-   ▶  9.2 s   Weekly sync · 0:14:05          [Remove]
-   ▶  6.0 s   Planning · 0:03:41             [Remove]
+   ▶  9.2 s   added 14 Dec                   [Remove]
+   ▶  6.0 s   added 15 Dec                   [Remove]
 Petro       1 sample                   [Rename] [Delete]
 ```
 
@@ -169,8 +174,8 @@ Petro       1 sample                   [Rename] [Delete]
 
 ### Tests
 
-- Sidecar (pytest, fake gateway): the fake STT server gets the full library routes, uploads with a fake signed
-  PUT, sample audio, and `known:<id>` labels on `/v1beta/interactions` when `known_speakers` come in. Tests:
+- Sidecar (pytest, fake gateway): the fake STT server gets the full library routes (raw WAV sample body, audio bytes),
+  and `known:<id>` labels on `/v1beta/interactions` when `known_speakers` come in. Tests:
   each proxy route; Save to library (new speaker, existing name, 10-sample limit, short chunk, no audio, gateway
   down); batch matching (names saved for import and re-transcription; library down → numbers only).
 - Frontend (vitest, as `name-speakers-dialog.test.tsx`): chunk navigation, Save disabled rules, Save request
