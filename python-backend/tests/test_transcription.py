@@ -8,7 +8,7 @@ import struct
 import wave
 
 import pytest
-from fakes.fake_stt_server import GOOD_KEY, FakeSttServer
+from fakes.fake_stt_server import GOOD_KEY, FakeSttServer, seed_library
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
@@ -39,6 +39,7 @@ def reset(server, monkeypatch, tmp_path):
     st.forget_sessions, st.library_calls = False, 0
     st.live_queries.clear()
     st.connections = 0
+    seed_library(st)
     monkeypatch.setattr(stt, "RETRY_DELAYS", (0.05, 0.05, 0.05))
     monkeypatch.setattr(transcription_jobs, "recordings_dir", lambda: tmp_path / "recordings")
 
@@ -343,3 +344,25 @@ def test_failed_retranscription_keeps_the_old_transcript(client, server, tmp_pat
     client.post("/retranscriptions", json={"meeting_id": meeting_id})
     assert job_events(client, meeting_id)[-1]["type"] == "error"
     assert [t["text"] for t in client.get(f"/meetings/{meeting_id}").json()["transcripts"]] == ["old"]
+
+
+def test_merge_library_keys_a_carry_entry_without_id_by_its_label():
+    from meetily_backend.transcription_jobs import merge_library
+    carry = {"embedding_model": "m", "known_speakers": [{"label": "spk_1"}, {"id": "a"}]}
+    library = [{"id": "a"}, {"id": "b"}]
+    merged = merge_library(carry, library)
+    assert merged["known_speakers"] == [{"label": "spk_1"}, {"id": "a"}, {"id": "b"}] and merged["embedding_model"] == "m"
+    assert merge_library(merged, library) == merged
+
+
+def test_merge_library_ignores_entries_without_id_or_label():
+    from meetily_backend.transcription_jobs import merge_library
+    # a carry entry with neither id nor label must not block a library voice; a library entry without id is never added
+    carry = {"embedding_model": "m", "known_speakers": [{"samples": []}, {"id": None, "label": "spk_2"}]}
+    library = [{"samples": []}, {"id": "a"}]
+    merged = merge_library(carry, library)
+    assert merged["known_speakers"] == [{"samples": []}, {"id": None, "label": "spk_2"}, {"id": "a"}]
+    assert merge_library(merged, library) == merged
+    # without an id-less carry entry, an id-less library entry is still never added
+    plain = {"embedding_model": "m", "known_speakers": [{"label": "spk_1"}]}
+    assert merge_library(plain, library)["known_speakers"] == [{"label": "spk_1"}, {"id": "a"}]

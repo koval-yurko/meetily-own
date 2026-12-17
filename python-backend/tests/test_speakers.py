@@ -4,7 +4,7 @@
 import json
 
 import pytest
-from fakes.fake_stt_server import GOOD_KEY
+from fakes.fake_stt_server import GOOD_KEY, LIBRARY_ID
 from test_transcription import client, job_events, needs_ffmpeg, reset, server, tone_wav  # noqa: F401 (fixtures)
 
 from meetily_backend import speakers, transcription_jobs
@@ -99,12 +99,12 @@ def test_unknown_speaker_and_meeting_are_refused(client, tmp_path):
     assert client.get("/meetings/none/speakers").status_code == 404
 
 
-def test_sample_is_4_to_8_seconds_of_the_speaker(client, tmp_path):
-    folder = recording(tmp_path, [[0.0, 2.0], [3.0, 30.0]])
-    meeting_id = live_meeting(client, folder, [(0.0, 2.0), (3.0, 5.0), (5.0, 30.0), (31.0, 33.0)])
-    found = {s["label"]: s["sample"] for s in client.get(f"/meetings/{meeting_id}/speakers").json()["speakers"]}
-    assert found == {"Me": {"start": 5.0, "end": 13.0},  # the first segment of 4 s or more, cut to 8 s
-                     "Others": {"start": 31.0, "end": 33.0}}  # no segment of 4 s: the longest one
+def test_speakers_list_their_chunks(client, tmp_path):
+    folder = recording(tmp_path, [[0.0, 20.0]])
+    meeting_id = live_meeting(client, folder, [(0.0, 4.0), (6.0, 10.0)])
+    [row] = client.get(f"/meetings/{meeting_id}/speakers").json()["speakers"]
+    assert row == {"label": "Me", "name": "Me", "segments": 2,
+                   "chunks": [{"start": 0.0, "end": 4.0, "text": "t0"}, {"start": 6.0, "end": 10.0, "text": "t1"}]}
 
 
 def test_live_speakers_and_library_names_are_saved(client, tmp_path):
@@ -135,6 +135,7 @@ def test_live_save_without_speakers_still_works(client, tmp_path):
 
 @needs_ffmpeg
 def test_import_up_to_2_hours_is_1_compressed_request(client, server, tmp_path):
+    server.state.library = {}
     configure(client, server, diarize=True)
     source = tmp_path / "meeting.wav"
     tone_wav(source, 25.0)
@@ -150,6 +151,7 @@ def test_import_up_to_2_hours_is_1_compressed_request(client, server, tmp_path):
 
 @needs_ffmpeg
 def test_import_over_2_hours_keeps_the_speakers_across_chunks(client, server, tmp_path, monkeypatch):
+    server.state.library = {}
     monkeypatch.setattr(transcription_jobs, "PART_SECONDS", 15)  # 2 chunks for a 25 s file
     configure(client, server, diarize=True)
     source = tmp_path / "meeting.wav"
@@ -191,6 +193,7 @@ def test_words_become_lines_at_a_speaker_change_a_pause_or_30_s():
 
 @needs_ffmpeg
 def test_retranscription_labels_own_voice_and_keeps_only_me_names(client, server, tmp_path):
+    server.state.library = {}
     configure(client, server, diarize=True)
     folder = recording(tmp_path, [[0.0, 9.0]], seconds=12.0)
     meeting_id = live_meeting(client, folder, [(0.0, 4.0), (6.0, 10.0)])
@@ -205,17 +208,235 @@ def test_retranscription_labels_own_voice_and_keeps_only_me_names(client, server
 
 
 @needs_ffmpeg
-def test_clip_is_a_short_wav(client, tmp_path):
-    folder = recording(tmp_path, [[0.0, 5.0]], seconds=12.0)
+def test_clip_is_at_most_30_s(client, tmp_path):
+    folder = recording(tmp_path, [[0.0, 5.0]], seconds=40.0)
     meeting_id = live_meeting(client, folder, [(0.0, 4.0)])
     assert client.get(f"/meetings/{meeting_id}/speakers").json()["has_audio"] is True
-    r = client.get(f"/meetings/{meeting_id}/speakers/clip", params={"start": 1.0, "end": 11.0})
+    r = client.get(f"/meetings/{meeting_id}/speakers/clip", params={"start": 1.0, "end": 39.0})
     assert r.status_code == 200 and r.headers["content-type"] == "audio/wav"
     assert r.content[:4] == b"RIFF"
-    assert len(r.content) <= 44 + 16000 * 2 * 8 + 1024  # at most 8 s of 16 kHz 16-bit mono
+    assert len(r.content) <= 44 + 16000 * 2 * 30 + 1024
     assert client.get(f"/meetings/{meeting_id}/speakers/clip", params={"start": 3.0, "end": 2.0}).status_code == 400
 
 
 def test_clip_without_audio_is_404(client, tmp_path):
     meeting_id = live_meeting(client, recording(tmp_path, []), [(0.0, 4.0)])
     assert client.get(f"/meetings/{meeting_id}/speakers/clip", params={"start": 0, "end": 1}).status_code == 404
+
+
+# --- save to library ---------------------------------------------------------------------------
+
+def diarized_meeting(c, tmp_path, seconds=12.0, lines=((0.0, 4.0, "Speaker 1"), (6.0, 10.0, "Speaker 2"))):
+    folder = recording(tmp_path, seconds=seconds)
+    segments = [{"text": f"t{i}", "timestamp": "10:00", "audio_start_time": a, "audio_end_time": b, "speaker": who}
+                for i, (a, b, who) in enumerate(lines)]
+    c.post("/meetings", json={"meeting_title": "Live", "folder_path": str(folder), "transcripts": segments})
+    return c.get("/meetings").json()[0]["id"]
+
+
+def save(c, meeting_id, name="Petro", labels=("Speaker 2",), start=6.0, end=10.0):
+    return c.post(f"/meetings/{meeting_id}/speakers/library",
+                  json={"labels": list(labels), "start": start, "end": end, "name": name})
+
+
+def library_names(server):
+    return {sp["name"]: sp for sp in server.state.library.values()}
+
+
+def speaker_names(c, meeting_id):
+    return {s["label"]: s["name"] for s in c.get(f"/meetings/{meeting_id}/speakers").json()["speakers"]}
+
+
+@needs_ffmpeg
+def test_save_to_library_makes_a_new_speaker(client, server, tmp_path):
+    configure(client, server)
+    meeting_id = diarized_meeting(client, tmp_path)
+    r = save(client, meeting_id)
+    assert r.status_code == 200, r.text
+    petro = library_names(server)["Petro"]
+    assert r.json() == {"speaker_id": petro["id"], "sample_id": petro["samples"][0]["id"], "name": "Petro"}
+    assert len(petro["samples"]) == 1 and abs(petro["samples"][0]["seconds"] - 4.0) < 0.2
+    assert speaker_names(client, meeting_id) == {"Speaker 1": "Speaker 1", "Speaker 2": "Petro"}
+
+
+@needs_ffmpeg
+def test_save_to_library_matches_the_name_without_case_and_spaces(client, server, tmp_path):
+    configure(client, server)
+    meeting_id = diarized_meeting(client, tmp_path)
+    r = save(client, meeting_id, name=" anna ")
+    assert r.status_code == 200 and r.json()["name"] == "Anna"
+    assert len(server.state.library) == 1 and len(server.state.library[LIBRARY_ID]["samples"]) == 2
+    assert speaker_names(client, meeting_id)["Speaker 2"] == "Anna"
+
+
+@needs_ffmpeg
+def test_save_to_library_keeps_the_first_30_s(client, server, tmp_path):
+    configure(client, server)
+    meeting_id = diarized_meeting(client, tmp_path, seconds=45.0, lines=((0.0, 40.0, "Speaker 1"),))
+    assert save(client, meeting_id, labels=("Speaker 1",), start=0.0, end=40.0).status_code == 200
+    assert library_names(server)["Petro"]["samples"][0]["seconds"] == 30
+
+
+@needs_ffmpeg
+def test_save_to_library_refuses_a_chunk_outside_the_labels(client, server, tmp_path):
+    configure(client, server)
+    meeting_id = diarized_meeting(client, tmp_path)
+    assert save(client, meeting_id, start=0.0, end=4.0).status_code == 400  # a line of another label
+    assert save(client, meeting_id, labels=("Speaker 9",)).status_code == 400
+    assert save(client, meeting_id, start=6.0, end=6.5).status_code == 400  # shorter than 1 s
+    assert save(client, meeting_id, name="  ").status_code == 400
+    assert list(library_names(server)) == ["Anna"] and len(server.state.library[LIBRARY_ID]["samples"]) == 1
+
+
+def test_save_to_library_refuses_without_audio(client, server, tmp_path):
+    configure(client, server)
+    meeting_id = live_meeting(client, recording(tmp_path, [[0.0, 20.0]]), [(0.0, 4.0)])
+    r = save(client, meeting_id, labels=("Me",), start=0.0, end=4.0)
+    assert r.status_code == 404 and r.json()["detail"] == "This meeting has no audio file"
+
+
+@needs_ffmpeg
+def test_save_to_library_reports_the_10_sample_limit(client, server, tmp_path):
+    configure(client, server)
+    server.state.library[LIBRARY_ID]["samples"] = [
+        {"id": f"s{i}", "speaker_id": LIBRARY_ID, "seconds": 1.0, "created": "2026-01-01"} for i in range(10)]
+    meeting_id = diarized_meeting(client, tmp_path)
+    r = save(client, meeting_id, name="Anna")
+    assert r.status_code == 400 and "Anna" in r.json()["detail"] and "Settings → Speakers" in r.json()["detail"]
+    assert len(server.state.library[LIBRARY_ID]["samples"]) == 10
+
+
+@needs_ffmpeg
+def test_save_to_library_with_the_library_down(client, server, tmp_path):
+    configure(client, server)
+    meeting_id = diarized_meeting(client, tmp_path)
+    server.state.library_down = True
+    assert save(client, meeting_id).status_code == 502
+    assert speaker_names(client, meeting_id) == {"Speaker 1": "Speaker 1", "Speaker 2": "Speaker 2"}
+
+
+@needs_ffmpeg
+def test_failed_sample_removes_the_new_speaker_but_not_a_matched_one(client, server, tmp_path):
+    configure(client, server)
+    meeting_id = diarized_meeting(client, tmp_path)
+    server.state.reject_samples = True
+    assert save(client, meeting_id).status_code == 400
+    assert list(library_names(server)) == ["Anna"]  # no empty "Petro"
+    assert save(client, meeting_id, name="anna").status_code == 400
+    assert list(library_names(server)) == ["Anna"]  # the matched speaker stays
+
+
+def run_import(client, server, tmp_path, diarize=True, seconds=25.0):
+    configure(client, server, diarize=diarize)
+    source = tmp_path / "meeting.wav"
+    tone_wav(source, seconds)
+    job = client.post("/imports", json={"source_path": str(source), "title": "Call"}).json()["job_id"]
+    done = job_events(client, job)[-1]
+    assert done["type"] == "complete", done
+    return done["meeting_id"]
+
+
+@needs_ffmpeg
+def test_import_gives_library_names(client, server, tmp_path):
+    meeting_id = run_import(client, server, tmp_path)
+    assert server.state.batch_calls == []
+    [call] = server.state.interaction_calls
+    assert call[2] == [f"known:{LIBRARY_ID}"]
+    assert transcript(client, meeting_id) == [
+        ("batch 0", "Speaker 1", "Anna"), ("batch 1", "Speaker 2", "Speaker 2"), ("batch 2", "Speaker 1", "Anna")]
+    assert speaker_names(client, meeting_id) == {"Speaker 1": "Anna", "Speaker 2": "Speaker 2"}
+
+
+@needs_ffmpeg
+def test_import_with_an_empty_library_uses_the_openai_route(client, server, tmp_path):
+    server.state.library = {}
+    run_import(client, server, tmp_path)
+    assert len(server.state.batch_calls) == 1 and server.state.interaction_calls == []
+
+
+@needs_ffmpeg
+def test_import_without_a_reachable_library_keeps_numbers(client, server, tmp_path):
+    server.state.library_down = True
+    meeting_id = run_import(client, server, tmp_path)
+    assert [(r[1], r[2]) for r in transcript(client, meeting_id)] == [
+        ("Speaker 1", "Speaker 1"), ("Speaker 2", "Speaker 2"), ("Speaker 1", "Speaker 1")]
+    assert speaker_names(client, meeting_id) == {"Speaker 1": "Speaker 1", "Speaker 2": "Speaker 2"}
+
+
+@needs_ffmpeg
+def test_import_without_speakers_does_not_read_the_library(client, server, tmp_path):
+    run_import(client, server, tmp_path, diarize=False)
+    assert server.state.library_calls == 0
+
+
+@needs_ffmpeg
+def test_retranscription_gets_library_names_and_keeps_me(client, server, tmp_path):
+    configure(client, server, diarize=True)
+    folder = recording(tmp_path, [[10.0, 12.0]], seconds=12.0)  # voice b is the own voice, voice a is Anna
+    meeting_id = live_meeting(client, folder, [(0.0, 4.0), (10.0, 12.0)])
+    client.put(f"/meetings/{meeting_id}/speakers", json={"names": {"Me": "Yurii"}})
+    client.post("/retranscriptions", json={"meeting_id": meeting_id})
+    assert job_events(client, meeting_id)[-1]["type"] == "complete"
+    assert speaker_names(client, meeting_id) == {"Me": "Yurii", "Speaker 1": "Anna"}
+
+
+@needs_ffmpeg
+def test_library_path_uses_16k_parts(client, server, tmp_path, monkeypatch):
+    rates, real = [], transcription_jobs.split_to_parts
+
+    async def spy(ffmpeg, source, workdir, bitrate=transcription_jobs.OPUS_BITRATE):
+        rates.append(bitrate)
+        return await real(ffmpeg, source, workdir, bitrate)
+
+    monkeypatch.setattr(transcription_jobs, "split_to_parts", spy)
+    run_import(client, server, tmp_path)
+    server.state.library = {}
+    run_import(client, server, tmp_path)
+    assert rates == ["16k", "20k"]
+
+
+@needs_ffmpeg
+def test_import_over_2_hours_with_the_library_keeps_names_in_all_parts(client, server, tmp_path, monkeypatch):
+    monkeypatch.setattr(transcription_jobs, "PART_SECONDS", 20)
+    meeting_id = run_import(client, server, tmp_path, seconds=35.0)  # part 2 (20-35 s) has voice b, then voice a
+    assert server.state.batch_calls == []
+    first, second = server.state.interaction_calls
+    assert first[2] == [f"known:{LIBRARY_ID}"] and f"known:{LIBRARY_ID}" in second[2]
+    rows = transcript(client, meeting_id)
+    assert [r[2] for r in rows if r[1] == "Speaker 1"] and {r[2] for r in rows if r[1] == "Speaker 1"} == {"Anna"}
+    assert len([r for r in rows if r[2] == "Anna"]) >= 2  # Anna speaks in both parts
+
+
+@needs_ffmpeg
+def test_library_voice_first_heard_after_part_1_is_still_sent(client, server, tmp_path, monkeypatch):
+    monkeypatch.setattr(transcription_jobs, "PART_SECONDS", 10)
+    server.state.echo_only_heard = True
+    server.state.sample_voice["s1"] = "voice-b"  # part 1 has only voice a
+    run_import(client, server, tmp_path, seconds=25.0)
+    first, second = server.state.interaction_calls[:2]
+    assert first[2] == [f"known:{LIBRARY_ID}"] and f"known:{LIBRARY_ID}" in second[2]
+
+
+@needs_ffmpeg
+def test_save_to_library_survives_a_library_speaker_without_name(client, server, tmp_path):
+    configure(client, server)
+    meeting_id = diarized_meeting(client, tmp_path)
+    server.state.library["nameless"] = {"id": "nameless", "created": "2026-01-01T00:00:00Z", "samples": []}
+    r = save(client, meeting_id, name="Petro")
+    assert r.status_code == 200 and r.json()["name"] == "Petro"
+    assert save(client, meeting_id, name=" anna ").json()["name"] == "Anna"
+
+
+@needs_ffmpeg
+def test_import_with_a_malformed_library_keeps_numbers(client, server, tmp_path):
+    server.state.library_malformed = True
+    meeting_id = run_import(client, server, tmp_path)
+    assert {r[2] for r in transcript(client, meeting_id)} == {"Speaker 1", "Speaker 2"}
+
+
+@needs_ffmpeg
+def test_import_goes_on_without_a_library_the_service_refuses(client, server, tmp_path):
+    server.state.reject_known = True
+    meeting_id = run_import(client, server, tmp_path)
+    assert len(server.state.batch_calls) == 1
+    assert {r[2] for r in transcript(client, meeting_id)} == {"Speaker 1", "Speaker 2"}

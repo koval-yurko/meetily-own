@@ -147,6 +147,19 @@ Names from the speaker library (the STT API of the same gateway; these routes ta
 
 `known_speakers` holds voice vectors (biometric data). The adapter keeps it in memory for the recording only. It never saves or logs it.
 
+The user fills the library from a meeting, and changes it in Settings → Speakers. The frontend calls only the sidecar; the sidecar forwards to the STT service with the key ([speaker_library.py](../../python-backend/src/meetily_backend/speaker_library.py)). The target service is `stt-a-qwen3-asr-diar` (the `.env` service). Its library has no `/v1beta/uploads` and no `file_id`, so the app does not use the upload flow of the STT-B spec:
+
+| Sidecar route | STT service route | Use |
+| --- | --- | --- |
+| `GET /speaker-library` | `GET /v1beta/speakers` | Speakers and their samples (`id`, `speaker_id`, `seconds`, `created`) for Settings → Speakers |
+| `PUT /speaker-library/{id}` `{"name"}` | `PUT /v1beta/speakers/{id}` | Rename a speaker (1–40 characters after trim) |
+| `DELETE /speaker-library/{id}` | `DELETE /v1beta/speakers/{id}` | Delete a speaker and its samples |
+| `DELETE /speaker-library/{id}/samples/{sid}` | `DELETE /v1beta/speakers/{id}/samples/{sid}` | Remove a sample |
+| `GET /speaker-library/{id}/samples/{sid}/audio` | `GET /v1beta/speakers/{id}/samples/{sid}/audio` | The sample as WAV bytes, played from a `blob:` URL |
+| `POST /meetings/{id}/speakers/library` `{"labels","start","end","name"}` | `GET /v1beta/speakers`, `POST /v1beta/speakers`, `POST /v1beta/speakers/{id}/samples` | Save to library in Name Speakers |
+
+Save to library: the sidecar cuts the chunk (1–30 s of the speaker's lines) from the meeting audio as a 16 kHz mono WAV clip. It sends the clip as the raw body of `POST /v1beta/speakers/{id}/samples` (`content-type: audio/wav`; at most 961 044 bytes). It uses the library speaker with the same name (case does not matter), or makes a new one. A speaker has at most 10 samples. Only the clip leaves the Mac, never the meeting recording. The meeting then gets the name in `meetings.speaker_names`.
+
 Saving (`POST /meetings`): each segment can carry `speaker` and `speaker_name`. A segment that is at least half in the microphone activity is still "Me". The last library name of each label goes to `meetings.speaker_names`, so it names the earlier lines of that voice too, and Name Speakers can change it.
 
 Known limit: Rust keeps its own copy of the live lines (`get_transcript_history`, `transcripts.json`) without speakers. The transcript after a page reload during a recording therefore has no live speakers for the lines before the reload.
@@ -208,11 +221,15 @@ Segments: a new segment starts at a pause of 0.8 s or more, at a sentence end af
 
 Import and re-transcription (`transcription_jobs.py`): the sidecar converts the audio with the shared `ffmpeg` to 16 kHz mono Opus (20 kbit/s) in parts of 2 hours or less, cut at fixed 2-hour marks. A recording of up to 2 hours is 1 request, so the diarization hears all voices together and each person gets 1 label in the whole recording. The sidecar adds each part's start time to its segment times and numbers the gateway labels (`spk_1`, ...) as "Speaker 1", "Speaker 2", ... in order of appearance.
 
-A recording over 2 hours with speakers on uses section 3.3, so the labels stay the same in all parts. Without speakers, the parts go to this route one by one.
+A recording over 2 hours with speakers on uses section 3.3, so the labels stay the same in all parts. With speakers on and a library that is not empty, every recording uses section 3.3 too, so the voices are matched to the library. Without speakers, the parts go to this route one by one.
+
+On the target service (`stt-a-qwen3-asr-diar`), a proxy in front of the service cuts long requests after about 126 s (HTTP `524`). So the parts of 2 hours are a limit of the protocol, not what this service delivers today.
 
 Measured on 2026-12-15 (synthetic 40-minute meeting, 5 voices): 1 request gave 5 labels and 99.3 % of the speech time on the right label. The old 10-minute parts gave 20 labels and 29.7 %.
 
 ### 3.3 Chunks of a recording over 2 hours: `POST /v1beta/interactions`
+
+The proxy timeout of section 3.2 applies to these chunks too.
 
 The OpenAI route has no option to keep speakers across requests. For a recording over 2 hours with speakers on, the sidecar sends the parts in order to this route (STT-B image `0.2.5` or later; STT-B README, "Long recordings in chunks"):
 
@@ -235,7 +252,16 @@ Answer: `steps[0].content[0].annotations[]` with 1 `word_info` per word (`text`,
 - Voice vectors are biometric data. The sidecar keeps them in memory for the job only. It does not save or log them.
 - Each part matches the voices again, so a wrong match is possible at each part. On the 40-minute test, 20-minute chunks gave 97.1 % against 98.7 % for 1 request on this route.
 
-Not used by the app: `/predict`, file storage, speaker library and scoring endpoints (`/v1beta/files`, `/v1beta/speakers`, `/v1beta/scores`). Named speakers from the library are a possible later feature.
+Speaker library (imports and re-transcriptions with speakers on):
+
+1. Before the first part, the sidecar gets the library as live does (section 2.3: `POST /v1beta/speakers/known` and `GET /v1beta/speakers`).
+2. When the library has speakers, every part goes to this route, also for a recording of 2 hours or less. Part 1 sends the `/known` list as `known_speakers` and its `embedding_model`. The parts use 16 kbit/s Opus (not 20 kbit/s), because the voice vectors go in the same request.
+3. A word of a library voice has the label `known:<id>`. The sidecar numbers it as any other label ("Speaker N") and writes the library name of that label to `meetings.speaker_names`.
+4. When the library is unreachable or malformed, or the service refuses it (`400` on part 1), the job goes on without the library on the normal path. The speakers stay numbers, and only the log has the error kind.
+
+Tested on `stt-a-qwen3-asr-diar` on 2026-12-17 ([research note, section 4](../research/speaker-library.md#4-open-questions-test-on-the-real-gateway-before-the-build)): the `/known` list matched the library voice with similarity 0.963 (the other voice 0.136). The proxy in front of this service cut a request after about 126 s (HTTP `524`). Two points were measured: an 11.2-minute file passed in about 45 s, and a 33.6-minute file got HTTP `524` after about 126 s, on both batch routes (`/v1/audio/transcriptions` and `/v1beta/interactions`). Where the limit lies between them was not measured.
+
+Not used by the app: `/predict`, file storage and scoring endpoints (`/v1beta/uploads`, `/v1beta/files`, `/v1beta/scores`).
 
 ---
 

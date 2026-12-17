@@ -1,12 +1,13 @@
 'use client';
 
 import React, { useState, useLayoutEffect, useRef } from 'react';
-import { ArrowLeft, Settings2, Mic, Database as DatabaseIcon, SparkleIcon } from 'lucide-react';
+import { ArrowLeft, Settings2, Mic, Database as DatabaseIcon, SparkleIcon, Users } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
 import { SttSettingsForm } from '@/components/SttSettingsForm';
 import { RecordingSettings } from '@/components/RecordingSettings';
 import { PreferenceSettings } from '@/components/PreferenceSettings';
+import { SpeakerLibrarySettings } from '@/components/SpeakerLibrarySettings';
 import { SummaryModelSettings } from '@/components/SummaryModelSettings';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 
@@ -15,6 +16,7 @@ const TABS = [
   { value: 'general', label: 'General', icon: Settings2 },
   { value: 'recording', label: 'Recordings', icon: Mic },
   { value: 'Transcriptionmodels', label: 'Transcription', icon: DatabaseIcon },
+  { value: 'speakers', label: 'Speakers', icon: Users },
   { value: 'summaryModels', label: 'Summary', icon: SparkleIcon },
 ] as const;
 
@@ -98,6 +100,9 @@ export default function SettingsPage() {
                 </p>
                 <SttSettingsForm />
               </div>
+            </TabsContent>
+            <TabsContent value="speakers">
+              <SpeakerLibrarySettings />
             </TabsContent>
             <TabsContent value="summaryModels">
               <SummaryModelSettings />

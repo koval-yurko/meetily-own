@@ -15,6 +15,7 @@ import json
 import socket
 import threading
 import time
+import uuid
 import wave
 
 import uvicorn
@@ -40,7 +41,32 @@ def audio_seconds(data: bytes) -> float | None:
 
 
 VOICES = ("voice-a", "voice-b")
-LIBRARY_ID = "11111111-1111-1111-1111-111111111111"  # the speaker library: 1 speaker, "Anna"  # the "voice vector" of each fake voice
+LIBRARY_ID = "11111111-1111-1111-1111-111111111111"  # the seeded library speaker, "Anna" (voice-a)
+MAX_SAMPLES, MAX_SAMPLE_BYTES = 10, 961044
+
+
+def wav_bytes(seconds: float) -> bytes:
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(16000)
+        w.writeframes(b"\0\0" * int(16000 * seconds))
+    return buf.getvalue()
+
+
+def seed_library(s) -> None:
+    """The library of a fresh gateway: Anna with 1 sample whose voice is voice-a."""
+    s.library = {LIBRARY_ID: {"id": LIBRARY_ID, "name": "Anna", "created": "2026-01-01T00:00:00Z", "samples": [
+        {"id": "s1", "speaker_id": LIBRARY_ID, "seconds": 1.0, "created": "2026-01-01T00:00:00Z"}]}}
+    s.sample_audio = {"s1": wav_bytes(1.0)}
+    s.sample_voice = {"s1": "voice-a"}  # sample id -> fake voice vector (default voice-a)
+    s.library_down = False
+    s.library_malformed = False  # GET /v1beta/speakers answers a body of the wrong shape
+    s.reject_known = False  # interactions answer 400 when known_speakers has a speaker without label
+    s.echo_only_heard = False  # interactions answer only the speakers heard in the chunk
+    s.reject_samples = False  # POST .../samples answers 400
+    s.library_paths = []  # raw request paths of the DELETE library calls
 
 
 def make_app() -> FastAPI:
@@ -61,6 +87,10 @@ def make_app() -> FastAPI:
     s.forget_sessions = False  # True: the next connections are not resumed (as after a model restart)
     s.configures = []  # embedding_model of each Configure message
     s.library_calls = 0
+    seed_library(s)
+
+    def now() -> str:
+        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
     def authorized(headers) -> bool:
         return headers.get("authorization") == f"Bearer {GOOD_KEY}"
@@ -110,17 +140,21 @@ def make_app() -> FastAPI:
         if seconds is None:
             return JSONResponse({"error": {"message": "audio does not decode", "code": "bad_audio"}}, status_code=400)
         known = config.get("known_speakers") or []
+        if s.reject_known and any(not k.get("label") for k in known):
+            return JSONResponse({"error": {"message": "known_speakers refused"}}, status_code=400)
         s.interaction_calls.append((config.get("language_codes"), config.get("speaker_vectors"),
-                                    [k["label"] for k in known], config.get("embedding_model"), seconds))
+                                    [k.get("label") or f"known:{k['id']}" for k in known], config.get("embedding_model"), seconds))
         first = (len(s.interaction_calls) - 1) % 2
-        speakers = [dict(k) for k in known]
-        label_of = {k["samples"][0]["embedding"]: k["label"] for k in known}
+        speakers = [{**k, "label": k.get("label") or f"known:{k['id']}"} for k in known]
+        label_of = {k["samples"][0]["embedding"]: k["label"] for k in speakers}
+        new = 0
         words, start, i = [], 0.0, 0
         while start < seconds:
             end = min(start + 10.0, seconds)
             voice = VOICES[(first + i) % 2]
             if voice not in label_of:
-                label_of[voice] = f"spk_{len(label_of) + 1}"
+                new += 1
+                label_of[voice] = f"spk_{new}"
                 speakers.append({"label": label_of[voice], "id": f"id-{voice}",
                                  "samples": [{"id": f"s-{voice}", "embedding": voice}]})
             mid = (start + end) / 2
@@ -128,24 +162,104 @@ def make_app() -> FastAPI:
                 words.append({"type": "word_info", "text": text, "speaker": label_of[voice],
                               "start_offset": f"{a:.3f}s", "end_offset": f"{b:.3f}s"})
             start, i = end, i + 1
+        if s.echo_only_heard:
+            speakers = [k for k in speakers if k["label"] in {w["speaker"] for w in words}]
         text = " ".join(w["text"] for w in words)
         return {"id": "fake", "status": "completed", "output_text": text, "audio_seconds": seconds,
                 "steps": [{"type": "model_output", "content": [{"type": "text", "text": text, "annotations": words}]}],
                 "speakers": speakers, "setup": {"diarization": "fake-embedding"}}
 
-    @app.post("/modal/v1beta/speakers/known")
-    async def known(request: Request):
+    @app.middleware("http")
+    async def record_library_deletes(request: Request, call_next):
+        if request.method == "DELETE" and "/v1beta/speakers/" in request.url.path:
+            s.library_paths.append(request.scope["raw_path"].decode())
+        return await call_next(request)
+
+    def library_error(request: Request):
         if request.headers.get("x-api-key") != GOOD_KEY:
             return JSONResponse({"error": {"message": "invalid api key"}}, status_code=401)
+        if s.library_down:
+            return JSONResponse({"error": {"message": "library unavailable"}}, status_code=503)
+        return None
+
+    def not_found():
+        return JSONResponse({"error": {"message": "not found"}}, status_code=404)
+
+    @app.post("/modal/v1beta/speakers/known")
+    async def known(request: Request):
+        if (err := library_error(request)):
+            return err
         s.library_calls += 1
-        return {"known_speakers": [{"id": LIBRARY_ID, "samples": [{"id": "s1", "embedding": "AAAA"}]}],
+        return {"known_speakers": [{"id": sp["id"], "samples": [{"id": x["id"], "embedding": s.sample_voice.get(x["id"], "voice-a")}
+                                                                  for x in sp["samples"]]}
+                                   for sp in s.library.values() if sp["samples"]],
                 "embedding_model": "fake-embedding"}
 
     @app.get("/modal/v1beta/speakers")
     async def library(request: Request):
-        if request.headers.get("x-api-key") != GOOD_KEY:
-            return JSONResponse({"error": {"message": "invalid api key"}}, status_code=401)
-        return {"speakers": [{"id": LIBRARY_ID, "name": "Anna", "samples": []}]}
+        if s.library_malformed:
+            return {"speakers": ["x"]}
+        return library_error(request) or {"speakers": list(s.library.values())}
+
+    @app.post("/modal/v1beta/speakers")
+    async def create_speaker(request: Request):
+        if (err := library_error(request)):
+            return err
+        sp = {"id": str(uuid.uuid4()), "name": (await request.json())["name"], "created": now(), "samples": []}
+        s.library[sp["id"]] = sp
+        return JSONResponse(sp, status_code=201)
+
+    @app.put("/modal/v1beta/speakers/{sid}")
+    async def rename_speaker(sid: str, request: Request):
+        if (err := library_error(request)):
+            return err
+        if sid not in s.library:
+            return not_found()
+        s.library[sid]["name"] = (await request.json())["name"]
+        return s.library[sid]
+
+    @app.delete("/modal/v1beta/speakers/{sid}")
+    async def delete_speaker(sid: str, request: Request):
+        if (err := library_error(request)):
+            return err
+        sp = s.library.pop(sid, None)
+        for x in (sp or {}).get("samples", []):
+            s.sample_audio.pop(x["id"], None)
+        return Response(status_code=204) if sp else not_found()
+
+    @app.post("/modal/v1beta/speakers/{sid}/samples")
+    async def add_sample(sid: str, request: Request):
+        if (err := library_error(request)):
+            return err
+        if sid not in s.library:
+            return not_found()
+        data = await request.body()
+        seconds = audio_seconds(data) if len(data) <= MAX_SAMPLE_BYTES else None
+        if s.reject_samples or seconds is None or len(s.library[sid]["samples"]) >= MAX_SAMPLES:
+            return JSONResponse({"error": {"message": "sample refused"}}, status_code=400)
+        sample = {"id": str(uuid.uuid4()), "speaker_id": sid, "seconds": seconds, "created": now()}
+        s.library[sid]["samples"].append(sample)
+        s.sample_audio[sample["id"]] = data
+        return JSONResponse({"sample": sample}, status_code=201)
+
+    @app.delete("/modal/v1beta/speakers/{sid}/samples/{xid}")
+    async def delete_sample(sid: str, xid: str, request: Request):
+        if (err := library_error(request)):
+            return err
+        samples = s.library.get(sid, {}).get("samples", [])
+        if not any(x["id"] == xid for x in samples):
+            return not_found()
+        samples[:] = [x for x in samples if x["id"] != xid]
+        s.sample_audio.pop(xid, None)
+        return Response(status_code=204)
+
+    @app.get("/modal/v1beta/speakers/{sid}/samples/{xid}/audio")
+    async def sample_audio(sid: str, xid: str, request: Request):
+        if (err := library_error(request)):
+            return err
+        if xid not in s.sample_audio:
+            return not_found()
+        return Response(s.sample_audio[xid], media_type="audio/wav")
 
     @app.websocket("/modal/v1/listen")
     async def listen(ws: WebSocket):
