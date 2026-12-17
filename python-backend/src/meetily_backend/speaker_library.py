@@ -90,7 +90,9 @@ class NameBody(BaseModel):
 @router.get("/speaker-library")
 async def get_library(db: Db):
     try:
-        return {"speakers": await list_speakers(stt_config(db))}
+        listed = await list_speakers(stt_config(db))
+        return {"speakers": [{"id": s["id"], "name": s.get("name") or "", "samples": [
+            {k: x.get(k) for k in ("id", "seconds", "created")} for x in s.get("samples", [])]} for s in listed]}
     except SttError as e:
         raise http_error(e) from e
 

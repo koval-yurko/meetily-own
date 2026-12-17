@@ -195,7 +195,7 @@ async def save_to_library(meeting_id: str, body: LibrarySave, request: Request, 
     try:
         cfg = speaker_library.stt_config(db)
         match = next((s for s in await speaker_library.list_speakers(cfg)
-                      if s["name"].strip().casefold() == name.casefold()), None)
+                      if (s.get("name") or "").strip().casefold() == name.casefold()), None)
         if match and len(match.get("samples", [])) >= MAX_SAMPLES:
             raise HTTPException(400, f"{match['name']} already has {MAX_SAMPLES} samples. Remove one in Settings → Speakers.")
         clip = await cut_clip(request.app, audio, start, min(end - start, CLIP_MAX_S))

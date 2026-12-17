@@ -151,6 +151,7 @@ export function NameSpeakersDialog({ open, onOpenChange, meetingId, onChanged }:
       setNames(prev => ({ ...prev, ...Object.fromEntries(row.labels.map(l => [l, result.name])) }));
       setSaved(prev => new Set(prev).add(`${row.key}@${chunk.start}@${result.name}`));
       toast.success(`Saved to library as ${result.name}`);
+      await onChanged(); // the server wrote the meeting's names
     } catch (error) {
       toast.error(`Could not save to the library: ${error instanceof Error ? error.message : error}`);
     } finally {
@@ -266,7 +267,7 @@ export function NameSpeakersDialog({ open, onOpenChange, meetingId, onChanged }:
                           {`chunk ${index + 1} / ${row.chunks.length} \u00b7 ${clock(chunk.start)} \u00b7 ${(chunk.end - chunk.start).toFixed(1)} s`}
                         </p>
                         <Button type="button" variant="outline" size="sm"
-                          disabled={!data.has_audio || !typed.trim() || chunk.end - chunk.start < 1 || row.labels.includes('Others') || savingChunk !== null}
+                          disabled={!data.has_audio || !typed.trim() || typed.trim().length > 40 || chunk.end - chunk.start < 1 || row.labels.includes('Others') || savingChunk !== null}
                           onClick={() => saveToLibrary(row, chunk, typed.trim())}
                           title={row.labels.includes('Others') ? 'Others cannot be saved to the library' : undefined}
                           aria-label={`Save the chunk of ${title} to the library`}>

@@ -72,6 +72,14 @@ def test_rename_validates_the_name(client, server):
     assert server.state.library[LIBRARY_ID]["name"] == "Anna"
 
 
+def test_library_route_answers_only_id_name_and_samples(client, server):
+    configure(client, server)
+    server.state.library[LIBRARY_ID]["embedding"] = "secret"
+    server.state.library[LIBRARY_ID]["samples"][0]["embedding"] = "secret"
+    assert client.get("/speaker-library").json() == {"speakers": [{"id": LIBRARY_ID, "name": "Anna", "samples": [
+        {"id": "s1", "seconds": 1.0, "created": "2026-01-01T00:00:00Z"}]}]}
+
+
 def test_library_errors_are_readable(client, server):
     configure(client, server)
     client.put("/settings/stt", json={"baseUrl": server.url, "apiKey": "wrong", "language": "en", "diarize": False})

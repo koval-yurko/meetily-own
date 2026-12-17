@@ -397,6 +397,26 @@ def test_import_over_2_hours_with_the_library_keeps_names_in_all_parts(client, s
 
 
 @needs_ffmpeg
+def test_library_voice_first_heard_after_part_1_is_still_sent(client, server, tmp_path, monkeypatch):
+    monkeypatch.setattr(transcription_jobs, "PART_SECONDS", 10)
+    server.state.echo_only_heard = True
+    server.state.sample_voice["s1"] = "voice-b"  # part 1 has only voice a
+    run_import(client, server, tmp_path, seconds=25.0)
+    first, second = server.state.interaction_calls[:2]
+    assert first[2] == [f"known:{LIBRARY_ID}"] and f"known:{LIBRARY_ID}" in second[2]
+
+
+@needs_ffmpeg
+def test_save_to_library_survives_a_library_speaker_without_name(client, server, tmp_path):
+    configure(client, server)
+    meeting_id = diarized_meeting(client, tmp_path)
+    server.state.library["nameless"] = {"id": "nameless", "created": "2026-01-01T00:00:00Z", "samples": []}
+    r = save(client, meeting_id, name="Petro")
+    assert r.status_code == 200 and r.json()["name"] == "Petro"
+    assert save(client, meeting_id, name=" anna ").json()["name"] == "Anna"
+
+
+@needs_ffmpeg
 def test_import_with_a_malformed_library_keeps_numbers(client, server, tmp_path):
     server.state.library_malformed = True
     meeting_id = run_import(client, server, tmp_path)

@@ -147,11 +147,12 @@ async def transcribe_audio(job: Job, ffmpeg: str, source: Path, cfg, batch: Batc
     """Progress from `start` to `end` percent; returns the segments in file time, the duration and
     the library names of the speakers ("Speaker N" -> name)."""
     job.progress("decoding", start, "Converting the audio file...")
-    carry, library_names = None, {}  # the carry holds voice vectors: memory only, never logged
+    carry, library_names, library_known = None, {}, []  # the carry holds voice vectors: memory only, never logged
     if cfg.diarize and use_library:
         try:
             configure, library_names = await stt.speaker_library(cfg)
-            if configure["known_speakers"]:
+            library_known = configure["known_speakers"]
+            if library_known:
                 carry = {"known_speakers": configure["known_speakers"], "embedding_model": configure["embedding_model"]}
         except (SttError, httpx.HTTPError, ValueError, KeyError, AttributeError, TypeError) as e:
             log.warning("Batch: no speaker library (%s)", type(e).__name__)
@@ -167,6 +168,9 @@ async def transcribe_audio(job: Job, ffmpeg: str, source: Path, cfg, batch: Batc
             job.progress("transcribing", percent, f"Transcribing part {i + 1} of {len(parts)}..."
                          if len(parts) > 1 else "Transcribing...")
             if cfg.diarize and (len(parts) > 1 or carry):  # over 2 hours or a library: the voices go on from part to part
+                if i and carry:  # the answer lists only the voices heard in the part before: add the library voices it lacks
+                    have = {k.get("id") for k in carry["known_speakers"]}
+                    carry = {**carry, "known_speakers": carry["known_speakers"] + [k for k in library_known if k.get("id") not in have]}
                 try:
                     found, carry = await batch.transcribe_chunk(path, cfg, carry)
                 except SttError as e:

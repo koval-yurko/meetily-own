@@ -206,6 +206,29 @@ test('a failed save shows the error and keeps Save enabled', async () => {
   expect(nodeText(byLabel('Save the chunk of Speaker 2 to the library'))).not.toContain('Saved');
 });
 
+test('a successful library save reloads the transcript, a failed one does not', async () => {
+  const changed = mock(async () => {});
+  await act(async () => {
+    renderer = create(<NameSpeakersDialog open onOpenChange={() => {}} meetingId="m1" onChanged={changed} />);
+  });
+  await act(async () => input('Speaker 2').props.onChange({ target: { value: 'Anna' } }));
+  failLibrary = true;
+  await act(async () => { await byLabel('Save the chunk of Speaker 2 to the library').props.onClick(); });
+  expect(changed).toHaveBeenCalledTimes(0);
+  failLibrary = false;
+  await act(async () => { await byLabel('Save the chunk of Speaker 2 to the library').props.onClick(); });
+  expect(changed).toHaveBeenCalledTimes(1);
+});
+
+test('Save to library is disabled for a name over 40 characters', async () => {
+  await mount();
+  const save = () => byLabel('Save the chunk of Speaker 2 to the library');
+  await act(async () => input('Speaker 2').props.onChange({ target: { value: 'x'.repeat(40) } }));
+  expect(save().props.disabled).toBe(false);
+  await act(async () => input('Speaker 2').props.onChange({ target: { value: 'x'.repeat(41) } }));
+  expect(save().props.disabled).toBe(true);
+});
+
 test('no <datalist>: in the WKWebView its suggestion popup stays open as a stray window', async () => {
   await act(async () => {
     renderer = create(<NameSpeakersDialog open onOpenChange={() => {}} meetingId="m1" onChanged={() => {}} />);
