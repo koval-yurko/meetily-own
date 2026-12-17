@@ -4,7 +4,10 @@ import base64
 
 import httpx
 from fakes.fake_stt_server import GOOD_KEY, LIBRARY_ID, wav_bytes
-from test_transcription import reset, server  # noqa: F401 (fixtures)
+from test_speakers import configure
+from test_transcription import client, reset, server  # noqa: F401 (fixtures)
+
+from meetily_backend.stt import MESSAGES
 
 KEY = {"x-api-key": GOOD_KEY}
 
@@ -37,3 +40,39 @@ def test_fake_interactions_label_library_speakers(server):
     words = r.json()["steps"][0]["content"][0]["annotations"]
     assert {w["speaker"] for w in words} == {f"known:{LIBRARY_ID}", "spk_1"}
     assert server.state.interaction_calls[-1][2] == [f"known:{LIBRARY_ID}"]
+
+
+def test_library_list_rename_delete(client, server):
+    configure(client, server)
+    [anna] = client.get("/speaker-library").json()["speakers"]
+    assert anna["name"] == "Anna" and len(anna["samples"]) == 1
+    assert client.put(f"/speaker-library/{LIBRARY_ID}", json={"name": " Anna K "}).json() == {"ok": True}
+    assert client.get("/speaker-library").json()["speakers"][0]["name"] == "Anna K"
+    assert client.delete(f"/speaker-library/{LIBRARY_ID}/samples/s1").status_code == 200
+    assert client.get("/speaker-library").json()["speakers"][0]["samples"] == []
+    assert client.delete(f"/speaker-library/{LIBRARY_ID}").status_code == 200
+    assert client.get("/speaker-library").json()["speakers"] == []
+
+
+def test_sample_audio_is_the_uploaded_wav(client, server):
+    configure(client, server)
+    r = client.get(f"/speaker-library/{LIBRARY_ID}/samples/s1/audio")
+    assert r.status_code == 200 and r.headers["content-type"] == "audio/wav"
+    assert r.content == server.state.sample_audio["s1"]
+
+
+def test_rename_validates_the_name(client, server):
+    configure(client, server)
+    for bad in ("", "   ", "x" * 41):
+        assert client.put(f"/speaker-library/{LIBRARY_ID}", json={"name": bad}).status_code == 400
+    assert server.state.library[LIBRARY_ID]["name"] == "Anna"
+
+
+def test_library_errors_are_readable(client, server):
+    configure(client, server)
+    client.put("/settings/stt", json={"baseUrl": server.url, "apiKey": "wrong", "language": "en", "diarize": False})
+    r = client.get("/speaker-library")
+    assert r.status_code == 502 and r.json()["detail"] == MESSAGES["auth"]
+    configure(client, server)
+    server.state.library_down = True
+    assert client.get("/speaker-library").status_code == 502
