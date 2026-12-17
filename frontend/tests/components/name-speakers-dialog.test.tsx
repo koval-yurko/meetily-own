@@ -136,7 +136,8 @@ test('Play on another row while the first clip loads plays only the second clip'
   await act(async () => { await byLabel('Play the sample of Speaker 2').props.onClick(); });
   await act(async () => { openA(); await first; });
   expect(played).toEqual(['blob:1']); // the second clip only
-  expect(revoked).toContain('blob:2'); // the late first clip is dropped and released
+  expect(urls).toBe(1); // the late first clip never gets a blob URL, so none leaks
+  expect(revoked).toEqual([]);
 });
 
 test('Stop during a pending fetch plays nothing', async () => {
