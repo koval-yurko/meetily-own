@@ -21,11 +21,12 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from . import speakers
+from . import speakers, stt
 from .db import now, transaction
 from .deps import get_db
 from .stt import BatchSTT, SttError, SttSegment
@@ -35,6 +36,7 @@ log = logging.getLogger(__name__)
 router = APIRouter()
 
 PART_SECONDS = 7200  # section 3.2: at most 2 hours per request; 1 request hears all voices together
+LIBRARY_OPUS_BITRATE = "16k"  # with a speaker library the parts are smaller: the voice vectors go in the request too
 OPUS_BITRATE = "20k"  # 2 h are about 18 MB: under the 25 MB upload limit and the 20 MB limit of a chunk
 AUDIO_EXTENSIONS = ("mp4", "m4a", "wav", "mp3", "flac", "ogg", "aac", "mkv", "webm", "wma")  # audio/constants.rs
 AUDIO_NAMES = ("audio.mp4", "audio.m4a", "audio.wav", "audio.mp3", "audio.flac", "audio.ogg", "recording.mp4",
@@ -92,14 +94,14 @@ def ffmpeg_binary(request_app) -> str:
     return found
 
 
-async def split_to_parts(ffmpeg: str, source: Path, workdir: Path) -> list[tuple[Path, float, float]]:
+async def split_to_parts(ffmpeg: str, source: Path, workdir: Path, bitrate: str = OPUS_BITRATE) -> list[tuple[Path, float, float]]:
     """(part, start s, duration s) of 16 kHz mono Opus parts of PART_SECONDS or less.
 
     shortcut: the parts are cut at fixed 2-hour marks, not at silence, so a word on a mark can
     be split; cut at silence if users report broken words there."""
     proc = await asyncio.create_subprocess_exec(
         ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", str(source), "-vn", "-ac", "1",
-        "-ar", "16000", "-c:a", "libopus", "-b:a", OPUS_BITRATE, "-f", "segment", "-segment_time", str(PART_SECONDS),
+        "-ar", "16000", "-c:a", "libopus", "-b:a", bitrate, "-f", "segment", "-segment_time", str(PART_SECONDS),
         "-reset_timestamps", "1", "-segment_list", str(workdir / "parts.csv"), "-segment_list_type", "csv",
         str(workdir / "part%04d.ogg"),
         stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
@@ -141,28 +143,39 @@ class Job:
 
 
 async def transcribe_audio(job: Job, ffmpeg: str, source: Path, cfg, batch: BatchSTT,
-                           start: int, end: int) -> tuple[list[SttSegment], float]:
-    """Progress from `start` to `end` percent; returns the segments in file time and the duration."""
+                           start: int, end: int) -> tuple[list[SttSegment], float, dict[str, str]]:
+    """Progress from `start` to `end` percent; returns the segments in file time, the duration and
+    the library names of the speakers ("Speaker N" -> name)."""
     job.progress("decoding", start, "Converting the audio file...")
+    carry, library_names = None, {}  # the carry holds voice vectors: memory only, never logged
+    if cfg.diarize:
+        try:
+            configure, library_names = await stt.speaker_library(cfg)
+            if configure["known_speakers"]:
+                carry = {"known_speakers": configure["known_speakers"], "embedding_model": configure["embedding_model"]}
+        except (SttError, httpx.HTTPError, ValueError, KeyError) as e:
+            log.warning("Batch: no speaker library (%s)", type(e).__name__)
     with tempfile.TemporaryDirectory(prefix="meetily-stt-") as tmp:
-        parts = await split_to_parts(ffmpeg, source, Path(tmp))
+        parts = await split_to_parts(ffmpeg, source, Path(tmp), LIBRARY_OPUS_BITRATE if carry else OPUS_BITRATE)
         duration = parts[-1][1] + parts[-1][2]
         segments: list[SttSegment] = []
         numbers: dict[str, str] = {}  # gateway label (spk_1) -> "Speaker N", the same in all parts
-        carry = None
+        names: dict[str, str] = {}
         for i, (path, offset, _) in enumerate(parts):
             percent = start + 5 + (end - start - 5) * i // len(parts)
             job.progress("transcribing", percent, f"Transcribing part {i + 1} of {len(parts)}..."
                          if len(parts) > 1 else "Transcribing...")
-            if len(parts) > 1 and cfg.diarize:  # over 2 hours: the chunks carry the voices of the chunks before
+            if cfg.diarize and (len(parts) > 1 or carry):  # over 2 hours or a library: the voices go on from part to part
                 found, carry = await batch.transcribe_chunk(path, cfg, carry)
             else:
                 found = await batch.transcribe_file(path, cfg)
             for s in found:
                 speaker = numbers.setdefault(s.speaker, f"Speaker {len(numbers) + 1}") if s.speaker else None
+                if speaker and s.speaker.startswith("known:") and s.speaker[6:] in library_names:
+                    names[speaker] = library_names[s.speaker[6:]]
                 segments.append(SttSegment(s.text, s.start_s + offset, s.end_s + offset, s.confidence, speaker))
     log.info("Batch transcription: %d parts, %.0f s, %d segments", len(parts), duration, len(segments))
-    return segments, duration
+    return segments, duration, names
 
 
 def _rows(segments: list[SttSegment], mic_intervals: list[tuple[float, float]] | None = None) -> list[dict]:
@@ -270,7 +283,7 @@ async def start_import(body: ImportRequest, request: Request, db=Depends(get_db)
             job.progress("copying", 10, "Copying audio file...")
             dest = folder / f"audio{source.suffix.lower() or '.mp4'}"
             await asyncio.to_thread(shutil.copyfile, source, dest)
-            segments, duration = await transcribe_audio(job, ffmpeg, dest, cfg, jobs.batch, 15, 85)
+            segments, duration, names = await transcribe_audio(job, ffmpeg, dest, cfg, jobs.batch, 15, 85)
             job.progress("saving", 85, "Creating meeting...")
             rows = _rows(segments)
             meeting_id = f"meeting-{uuid.uuid4()}"
@@ -278,8 +291,9 @@ async def start_import(body: ImportRequest, request: Request, db=Depends(get_db)
             try:
                 with transaction(conn):
                     t = now()
-                    conn.execute("INSERT INTO meetings (id, title, created_at, updated_at, folder_path) VALUES (?, ?, ?, ?, ?)",
-                                 (meeting_id, title, t, t, str(folder)))
+                    conn.execute("INSERT INTO meetings (id, title, created_at, updated_at, folder_path, speaker_names)"
+                                 " VALUES (?, ?, ?, ?, ?, ?)",
+                                 (meeting_id, title, t, t, str(folder), json.dumps(names) if names else None))
                     _insert_transcripts(conn, meeting_id, rows)
             finally:
                 conn.close()
@@ -319,13 +333,15 @@ async def start_retranscription(body: RetranscribeRequest, request: Request, db=
     meeting_id = body.meeting_id
 
     async def work(job: Job) -> dict:
-        segments, duration = await transcribe_audio(job, ffmpeg, audio, cfg, jobs.batch, 5, 80)
+        segments, duration, names = await transcribe_audio(job, ffmpeg, audio, cfg, jobs.batch, 5, 80)
         job.progress("saving", 80, "Saving transcripts...")
         rows = _rows(segments, speakers.load_mic_intervals(folder))
         conn = jobs.db.connect()
         try:
-            # New diarization numbers belong to other voices: keep only the names of "Me" and "Others".
+            # New diarization numbers belong to other voices: keep only the names of "Me" and "Others",
+            # and add the library names of the new numbers.
             kept = {k: v for k, v in speakers.load_names(conn, meeting_id).items() if k in (speakers.ME, speakers.OTHERS)}
+            kept.update(names)
             with transaction(conn):  # the old transcript stays when anything fails
                 conn.execute("DELETE FROM transcripts WHERE meeting_id = ?", (meeting_id,))
                 _insert_transcripts(conn, meeting_id, rows)

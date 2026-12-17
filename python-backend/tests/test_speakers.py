@@ -135,6 +135,7 @@ def test_live_save_without_speakers_still_works(client, tmp_path):
 
 @needs_ffmpeg
 def test_import_up_to_2_hours_is_1_compressed_request(client, server, tmp_path):
+    server.state.library = {}
     configure(client, server, diarize=True)
     source = tmp_path / "meeting.wav"
     tone_wav(source, 25.0)
@@ -150,6 +151,7 @@ def test_import_up_to_2_hours_is_1_compressed_request(client, server, tmp_path):
 
 @needs_ffmpeg
 def test_import_over_2_hours_keeps_the_speakers_across_chunks(client, server, tmp_path, monkeypatch):
+    server.state.library = {}
     monkeypatch.setattr(transcription_jobs, "PART_SECONDS", 15)  # 2 chunks for a 25 s file
     configure(client, server, diarize=True)
     source = tmp_path / "meeting.wav"
@@ -191,6 +193,7 @@ def test_words_become_lines_at_a_speaker_change_a_pause_or_30_s():
 
 @needs_ffmpeg
 def test_retranscription_labels_own_voice_and_keeps_only_me_names(client, server, tmp_path):
+    server.state.library = {}
     configure(client, server, diarize=True)
     folder = recording(tmp_path, [[0.0, 9.0]], seconds=12.0)
     meeting_id = live_meeting(client, folder, [(0.0, 4.0), (6.0, 10.0)])
@@ -310,3 +313,72 @@ def test_save_to_library_with_the_library_down(client, server, tmp_path):
     server.state.library_down = True
     assert save(client, meeting_id).status_code == 502
     assert speaker_names(client, meeting_id) == {"Speaker 1": "Speaker 1", "Speaker 2": "Speaker 2"}
+
+
+def run_import(client, server, tmp_path, diarize=True):
+    configure(client, server, diarize=diarize)
+    source = tmp_path / "meeting.wav"
+    tone_wav(source, 25.0)
+    job = client.post("/imports", json={"source_path": str(source), "title": "Call"}).json()["job_id"]
+    done = job_events(client, job)[-1]
+    assert done["type"] == "complete", done
+    return done["meeting_id"]
+
+
+@needs_ffmpeg
+def test_import_gives_library_names(client, server, tmp_path):
+    meeting_id = run_import(client, server, tmp_path)
+    assert server.state.batch_calls == []
+    [call] = server.state.interaction_calls
+    assert call[2] == [f"known:{LIBRARY_ID}"]
+    assert transcript(client, meeting_id) == [
+        ("batch 0", "Speaker 1", "Anna"), ("batch 1", "Speaker 2", "Speaker 2"), ("batch 2", "Speaker 1", "Anna")]
+    assert speaker_names(client, meeting_id) == {"Speaker 1": "Anna", "Speaker 2": "Speaker 2"}
+
+
+@needs_ffmpeg
+def test_import_with_an_empty_library_uses_the_openai_route(client, server, tmp_path):
+    server.state.library = {}
+    run_import(client, server, tmp_path)
+    assert len(server.state.batch_calls) == 1 and server.state.interaction_calls == []
+
+
+@needs_ffmpeg
+def test_import_without_a_reachable_library_keeps_numbers(client, server, tmp_path):
+    server.state.library_down = True
+    meeting_id = run_import(client, server, tmp_path)
+    assert [(r[1], r[2]) for r in transcript(client, meeting_id)] == [
+        ("Speaker 1", "Speaker 1"), ("Speaker 2", "Speaker 2"), ("Speaker 1", "Speaker 1")]
+    assert speaker_names(client, meeting_id) == {"Speaker 1": "Speaker 1", "Speaker 2": "Speaker 2"}
+
+
+@needs_ffmpeg
+def test_import_without_speakers_does_not_read_the_library(client, server, tmp_path):
+    run_import(client, server, tmp_path, diarize=False)
+    assert server.state.library_calls == 0
+
+
+@needs_ffmpeg
+def test_retranscription_gets_library_names_and_keeps_me(client, server, tmp_path):
+    configure(client, server, diarize=True)
+    folder = recording(tmp_path, [[10.0, 12.0]], seconds=12.0)  # voice b is the own voice, voice a is Anna
+    meeting_id = live_meeting(client, folder, [(0.0, 4.0), (10.0, 12.0)])
+    client.put(f"/meetings/{meeting_id}/speakers", json={"names": {"Me": "Yurii"}})
+    client.post("/retranscriptions", json={"meeting_id": meeting_id})
+    assert job_events(client, meeting_id)[-1]["type"] == "complete"
+    assert speaker_names(client, meeting_id) == {"Me": "Yurii", "Speaker 1": "Anna"}
+
+
+@needs_ffmpeg
+def test_library_path_uses_16k_parts(client, server, tmp_path, monkeypatch):
+    rates, real = [], transcription_jobs.split_to_parts
+
+    async def spy(ffmpeg, source, workdir, bitrate=transcription_jobs.OPUS_BITRATE):
+        rates.append(bitrate)
+        return await real(ffmpeg, source, workdir, bitrate)
+
+    monkeypatch.setattr(transcription_jobs, "split_to_parts", spy)
+    run_import(client, server, tmp_path)
+    server.state.library = {}
+    run_import(client, server, tmp_path)
+    assert rates == ["16k", "20k"]
